@@ -1,0 +1,11 @@
+# 原始資料、照片、輸出
+data/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# 金鑰
+.env
