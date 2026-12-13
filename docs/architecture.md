@@ -15,7 +15,11 @@ flowchart LR
     REV[("待審清單")]
   end
   PH[["data/photos/<br/>包裝照片"]]
-  O --> RAW
+  SNAP[["data/raw/open/日期/<br/>快照檔案 ✅"]]
+  RPT[["data/reports/<br/>快照報告 ✅"]]
+  O -->|"petfood fetch-open ✅"| SNAP
+  SNAP -->|"petfood report-open ✅"| RPT
+  SNAP --> RAW
   L --> RAW
   D --> RAW
   D --> PH
@@ -32,7 +36,9 @@ flowchart LR
 
 | 元件 | 做什麼 | 技術 | 為什麼選它 | 狀態 |
 |---|---|---|---|---|
-| 抓 ① 開放資料 | 每天抓完整快照，原樣存檔 | Python、httpx | 開放資料沒有更新時間，只能整份抓再比對；一次只要 11 個請求 | 規劃中 |
+| 抓 ① 開放資料（`src/petfood/open_data.py`） | 用 `$top`／`$skip` 分頁抓完整快照，每頁原樣存檔，附抓取紀錄 | Python、httpx | 開放資料沒有更新時間，只能整份抓再比對；一次只要 11 個請求。先寫進 `日期.partial/`，抓完才改名，所以沒有 `.partial` 的資料夾一定是完整的 | 完成（slice 1） |
+| 快照檔案（`data/raw/open/<日期>/`） | 11 個 `page-NN.json`、`fetch_log.jsonl`、`manifest.json` | 檔案系統 | 原樣保存，之後的步驟都能從原始位元組重跑；PostgreSQL 的 raw 層在 slice 2 從這裡載入 | 完成（slice 1） |
+| 快照報告（`src/petfood/profile.py`） | 總筆數、重複編號、逐欄空白數、跟另一份快照比對新增／消失／改變 | Python 標準函式庫 | 每次抓完先確認資料長得跟預期一樣，欄位變了或筆數掉了會馬上看到 | 完成（slice 1） |
 | 抓 ② 申報網列表 | 每天照更新時間抓最新的幾頁 | Python、httpx | 只有它有上架狀態和更新時間，而且不夾照片 | 規劃中 |
 | 抓 ③ 申報網詳細 | 背景補英文品名、製造廠、照片 | Python、httpx | 這三樣只有詳細頁有；每筆夾照片，所以限速、可續抓 | 規劃中 |
 | raw 層 | 原樣保存每次抓到的資料 | PostgreSQL JSONB | 規則改了可以從原始資料重算；JSONB 不用事先定欄位 | 規劃中 |
