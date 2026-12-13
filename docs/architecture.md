@@ -9,9 +9,11 @@ flowchart LR
     L["② 申報網列表<br/>每日增量"]
     D["③ 申報網詳細<br/>背景補抓"]
   end
-  subgraph 存放["PostgreSQL"]
-    RAW[("raw<br/>原樣落地")]
-    PROD[("商品表<br/>SCD Type 2")]
+  subgraph 存放["PostgreSQL（docker compose）"]
+    RAW[("raw.open_snapshot<br/>每次載入的紀錄 ✅")]
+    STG[("staging.open_product<br/>這次的快照 ✅")]
+    PROD[("core.product_version<br/>SCD Type 2 ✅")]
+    VIEW[("core.product／product_public<br/>目前版本、遮個資 ✅")]
     REV[("待審清單")]
   end
   PH[["data/photos/<br/>包裝照片"]]
@@ -19,11 +21,13 @@ flowchart LR
   RPT[["data/reports/<br/>快照報告 ✅"]]
   O -->|"petfood fetch-open ✅"| SNAP
   SNAP -->|"petfood report-open ✅"| RPT
-  SNAP --> RAW
+  SNAP -->|"petfood load-open ✅"| STG
+  STG -->|比對 hash| PROD
+  STG --> RAW
+  PROD --> VIEW
   L --> RAW
   D --> RAW
   D --> PH
-  RAW -->|比對快照、合併來源| PROD
   PROD -->|規則檢查| REV
   REV -->|LLM 建議值| REV
   REV -->|人核准後寫回| PROD
@@ -41,8 +45,12 @@ flowchart LR
 | 快照報告（`src/petfood/profile.py`） | 總筆數、重複編號、逐欄空白數、跟另一份快照比對新增／消失／改變 | Python 標準函式庫 | 每次抓完先確認資料長得跟預期一樣，欄位變了或筆數掉了會馬上看到 | 完成（slice 1） |
 | 抓 ② 申報網列表 | 每天照更新時間抓最新的幾頁 | Python、httpx | 只有它有上架狀態和更新時間，而且不夾照片 | 規劃中 |
 | 抓 ③ 申報網詳細 | 背景補英文品名、製造廠、照片 | Python、httpx | 這三樣只有詳細頁有；每筆夾照片，所以限速、可續抓 | 規劃中 |
-| raw 層 | 原樣保存每次抓到的資料 | PostgreSQL JSONB | 規則改了可以從原始資料重算；JSONB 不用事先定欄位 | 規劃中 |
-| 商品表 | 一個食品編號一筆目前的版本，留歷史 | PostgreSQL、SCD Type 2 | 每日快照比對產生變動，看得到商品何時改了什麼 | 規劃中 |
+| 資料庫（`docker-compose.yml`） | PostgreSQL 17，本機 5434 埠；另有 `petfood_test`、`airflow` 兩個資料庫 | Docker Compose | 一行指令就有跟別人一樣的資料庫；資料放在 volume，容器重建不會不見 | 完成（slice 2） |
+| migration（`src/petfood/migrations/`、`db.py`） | 編號的 SQL 檔依序執行一次，記在 `meta.schema_migration` | SQL、psycopg 3 | 資料庫結構跟程式一起進版控，任何環境跑 `petfood db-migrate` 都會長得一樣 | 完成（slice 2） |
+| 載入紀錄（`raw.open_snapshot`） | 每份快照載入一次，記筆數和新增、修改、消失數 | PostgreSQL | 一眼看出每天變了多少；同一天重載會被擋下 | 完成（slice 2） |
+| 暫存區（`staging.open_product`） | 這次要載入的快照，用 COPY 一次寫入 10 萬筆 | PostgreSQL COPY | 先整批放進資料庫，再用 SQL 跟現有版本比，比一筆一筆在 Python 比快得多 | 完成（slice 2） |
+| 商品歷史（`core.product_version`，`load_open.py`） | 每個商品的每個版本，記生效期間；內容的 hash 變了才加新版本 | PostgreSQL JSONB、SCD Type 2 | 每日快照比對產生變動，看得到商品哪天改了什麼；原始 JSON 整筆存，欄位不用事先定死 | 完成（slice 2） |
+| 商品視圖（`core.product`、`core.product_public`） | 目前版本、欄位改成好讀的名字；public 版把個人申報者姓名遮掉 | PostgreSQL view | 查詢的人不用懂 JSONB；遮罩寫在資料庫裡，不靠每個用的人記得 | 完成（slice 2） |
 | 規則檢查 | 找缺漏、矛盾、格式錯誤 | Python | 有標準答案的問題用規則判斷，結果可重現 | 規劃中 |
 | LLM 補值 | 對規則抓到的問題提出建議值和理由 | LangGraph | 寫回前要停下來等人核准，LangGraph 的 interrupt 就是做這件事 | 規劃中 |
 | 排程 | 每天依序跑抓取、載入、檢查 | Airflow 3 | 延續 airflow-etl 的經驗；看得到每天跑的紀錄，失敗會重試 | 規劃中 |

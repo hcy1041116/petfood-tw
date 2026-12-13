@@ -27,6 +27,10 @@ uv run ruff check .
 # 抓一份 ① 開放資料完整快照，存到 data/raw/open/<今天日期>/
 uv run petfood fetch-open
 
+# 起資料庫、建表、把所有快照依日期載入（每個商品保留歷史版本）
+docker compose up -d db
+uv run petfood load-open
+
 # 產生快照報告（總筆數、逐欄空白數），可以跟另一份快照比對
 uv run petfood report-open data/raw/open/<日期> --compare data/raw/open/<另一個日期>
 ```

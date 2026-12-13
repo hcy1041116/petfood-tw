@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from petfood import open_data, profile
+from petfood import db, load_open, open_data, profile
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 
@@ -62,6 +62,32 @@ def report_open(args: argparse.Namespace) -> int:
     return 0
 
 
+def db_migrate(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        applied = db.migrate(conn)
+    print(f"applied: {applied}" if applied else "database is up to date")
+    return 0
+
+
+def load_open_cmd(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    folders = [Path(f) for f in args.snapshots] or sorted(
+        p for p in root.iterdir() if p.is_dir() and not p.name.endswith(".partial")
+    )
+    with db.connect() as conn:
+        db.migrate(conn)
+        for folder in folders:
+            r = load_open.load_snapshot(conn, folder)
+            if r.status == "already_loaded":
+                print(f"{r.snapshot_date}: already loaded")
+            else:
+                print(
+                    f"{r.snapshot_date}: {r.row_count:,} rows  added={r.added:,}  "
+                    f"changed={r.changed:,}  removed={r.removed:,}  unchanged={r.unchanged:,}"
+                )
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -80,10 +106,18 @@ def main(argv=None) -> int:
     p.add_argument("--out", default="data/reports")
     p.set_defaults(func=report_open)
 
+    p = sub.add_parser("db-migrate", help="create or update the database schema")
+    p.set_defaults(func=db_migrate)
+
+    p = sub.add_parser("load-open", help="load snapshots of source ① into PostgreSQL")
+    p.add_argument("snapshots", nargs="*", help="snapshot folders; default: every one under --root")
+    p.add_argument("--root", default="data/raw/open")
+    p.set_defaults(func=load_open_cmd)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except open_data.FetchError as exc:
+    except (open_data.FetchError, load_open.LoadError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
