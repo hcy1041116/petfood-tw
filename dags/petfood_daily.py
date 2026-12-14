@@ -21,7 +21,10 @@ from airflow.sdk import dag, task
     doc_md=__doc__,
 )
 def petfood_daily():
-    @task
+    # the MOA servers have gone down for hours at night: retry fetches for about 2 hours
+    fetch_retries = {"retries": 4, "retry_delay": timedelta(minutes=30)}
+
+    @task(**fetch_retries)
     def fetch_open() -> dict:
         from petfood import pipeline
 
@@ -33,7 +36,7 @@ def petfood_daily():
 
         return pipeline.load_open_snapshot(fetched["snapshot"])
 
-    @task(pool="petfood_registry")
+    @task(pool="petfood_registry", **fetch_retries)
     def fetch_list() -> dict:
         from petfood import pipeline
 
