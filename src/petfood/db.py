@@ -18,7 +18,11 @@ def dsn() -> str:
 
 
 def connect(conninfo: str | None = None) -> psycopg.Connection:
-    return psycopg.connect(conninfo or dsn())
+    """Autocommit connection: a plain query commits at once, and only an explicit
+    `with conn.transaction():` groups writes. Without autocommit, psycopg opens a
+    hidden transaction on the first query, and every later `conn.transaction()`
+    becomes a mere savepoint inside it."""
+    return psycopg.connect(conninfo or dsn(), autocommit=True)
 
 
 def migration_files() -> list[tuple[str, str]]:

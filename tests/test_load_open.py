@@ -137,3 +137,11 @@ def test_public_view_masks_individual_filers(conn, tmp_path):
         assert cur.fetchall() == [("F1", "individual", "個人申報者"), ("F2", "company", "好公司")]
         cur.execute("SELECT filer_name FROM core.product WHERE food_id = 'F1'")
         assert cur.fetchone()[0] == "王小明"
+
+
+def test_connections_autocommit_so_transaction_blocks_are_real_transactions():
+    from petfood import db
+    from tests.conftest import TEST_DSN
+
+    with db.connect(TEST_DSN) as c:
+        assert c.autocommit is True

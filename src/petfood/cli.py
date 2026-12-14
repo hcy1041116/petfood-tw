@@ -11,7 +11,9 @@ from petfood import (
     db,
     load_list,
     load_open,
+    nutrition_eval,
     open_data,
+    pipeline,
     profile,
     registry_detail,
     registry_list,
@@ -181,6 +183,38 @@ def fetch_detail_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_nutrition_cmd(args: argparse.Namespace) -> int:
+    print(pipeline.parse_nutrition())
+    return 0
+
+
+def check_rules_cmd(args: argparse.Namespace) -> int:
+    date = datetime.now(TAIPEI).date().isoformat()
+    counts = pipeline.run_rules(Path(args.root), date)
+    print(json.dumps(counts, ensure_ascii=False, indent=2))
+    print(f"report: {Path(args.root) / 'reports' / f'rules-{date}.md'}")
+    return 0
+
+
+def eval_nutrition_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        r = nutrition_eval.evaluate(conn)
+    total = {"match": 0, "wrong": 0, "missed": 0}
+    print(f"products with a registry nutrient table: {r['products']}")
+    for key, v in sorted(r["per_nutrient"].items(), key=lambda kv: -sum(kv[1].values())):
+        n = sum(v.values())
+        for k in total:
+            total[k] += v[k]
+        print(
+            f"{key:13} n={n:5}  match={v['match'] / n:7.1%}  wrong={v['wrong']}  missed={v['missed']}"
+        )
+    n = sum(total.values()) or 1
+    print(f"all values: {total}  match={total['match'] / n:.2%}")
+    for e in r["examples"]:
+        print("  ", e)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -234,6 +268,16 @@ def main(argv=None) -> int:
     p.add_argument("--pause", type=float, default=registry_detail.PAUSE_S)
     p.add_argument("--root", default="data", help="data folder for photos and raw files")
     p.set_defaults(func=fetch_detail_cmd)
+
+    p = sub.add_parser("parse-nutrition", help="parse nutrition text of new product versions")
+    p.set_defaults(func=parse_nutrition_cmd)
+
+    p = sub.add_parser("check-rules", help="run the rules and update the review queue")
+    p.add_argument("--root", default="data")
+    p.set_defaults(func=check_rules_cmd)
+
+    p = sub.add_parser("eval-nutrition", help="compare the parser with the registry's tables")
+    p.set_defaults(func=eval_nutrition_cmd)
 
     args = parser.parse_args(argv)
     try:

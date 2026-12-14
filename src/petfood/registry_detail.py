@@ -199,11 +199,7 @@ def backfill(
     if not in_window(now()):
         summary["stopped_because"] = "outside window"
         return summary
-    ids = candidates(conn, limit)
-    # End the read transaction the SELECT opened. Otherwise every
-    # `conn.transaction()` below is only a savepoint inside it, and nothing is
-    # committed until the whole batch ends: a crash would lose the batch.
-    conn.commit()
+    ids = candidates(conn, limit)  # conn autocommits: each product commits on its own
     consecutive = 0
     with open(log_path, "a", encoding="utf-8") as log:
         for i, food_id in enumerate(ids):

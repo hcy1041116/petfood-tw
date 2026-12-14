@@ -1,4 +1,5 @@
-"""Every morning: snapshot source ①, load it, fetch source ② changes, load them, report coverage.
+"""Every morning: snapshot source ①, load it, fetch source ② changes, load them, report coverage,
+parse nutrition of new product versions, and run the rules into the review queue.
 
 Each task calls a step in `petfood.pipeline`; the steps are safe to run again,
 so a retry or a manual re-run never duplicates data.
@@ -50,11 +51,27 @@ def petfood_daily():
 
         return pipeline.report_coverage(pipeline.data_root(), pipeline.today())
 
+    @task
+    def parse_nutrition() -> dict:
+        from petfood import pipeline
+
+        return pipeline.parse_nutrition()
+
+    @task
+    def run_rules() -> dict:
+        from petfood import pipeline
+
+        return pipeline.run_rules(pipeline.data_root(), pipeline.today())
+
     # ① and ② go one after the other: never two requests to MOA at the same time
     opened = load_open(fetch_open())
     listed = fetch_list()
     opened >> listed
-    load_list(listed) >> report_coverage()
+    loaded_list = load_list(listed)
+    loaded_list >> report_coverage()
+    parsed = parse_nutrition()
+    opened >> parsed
+    [parsed, loaded_list] >> run_rules()
 
 
 petfood_daily()

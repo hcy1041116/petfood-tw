@@ -11,7 +11,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from petfood import db, load_list, load_open, open_data, registry_detail, registry_list
+from petfood import (
+    db,
+    load_list,
+    load_open,
+    nutrition_store,
+    open_data,
+    registry_detail,
+    registry_list,
+    rules,
+)
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 SUNDAY = 6
@@ -91,3 +100,23 @@ def backfill_detail(root, limit: int) -> dict:
         db.migrate(conn)
         with registry_detail.make_client() as client:
             return registry_detail.backfill(conn, client, Path(root), limit=limit)
+
+
+def parse_nutrition() -> dict:
+    with db.connect() as conn:
+        db.migrate(conn)
+        return nutrition_store.parse_current(conn)
+
+
+def run_rules(root, date: str) -> dict:
+    """Run the rules, then write data/reports/rules-<date>.md."""
+    with db.connect() as conn:
+        db.migrate(conn)
+        counts = rules.run_rules(conn)
+        s = rules.summary(conn)
+    out = Path(root) / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"rules-{date}.md").write_text(
+        rules.render_summary(s, f"規則檢查（{date}）"), encoding="utf-8"
+    )
+    return counts

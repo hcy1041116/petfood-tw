@@ -9,19 +9,17 @@ from petfood.db import migrate
 TEST_DSN = os.environ.get(
     "PETFOOD_TEST_DSN", "postgresql://petfood:petfood@localhost:5434/petfood_test"
 )
-SCHEMAS = "raw, staging, core, meta"
+SCHEMAS = "raw, staging, core, meta, review"
 
 
 @pytest.fixture
 def conn():
     """A migrated, empty test database. Fails loudly when the database is not running."""
     try:
-        c = psycopg.connect(TEST_DSN)
+        c = psycopg.connect(TEST_DSN, autocommit=True)  # same as petfood.db.connect
     except psycopg.OperationalError as exc:
         pytest.fail(f"test database not reachable; start it with `docker compose up -d db`: {exc}")
-    with c.cursor() as cur:
-        cur.execute(f"DROP SCHEMA IF EXISTS {SCHEMAS} CASCADE")
-    c.commit()
+    c.execute(f"DROP SCHEMA IF EXISTS {SCHEMAS} CASCADE")
     migrate(c)
     yield c
     c.close()

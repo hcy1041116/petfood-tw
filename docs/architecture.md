@@ -16,7 +16,8 @@ flowchart LR
     VIEW[("core.product／product_public<br/>目前版本、遮個資 ✅")]
     LST[("core.registry_listing<br/>上架狀態、更新時間 ✅")]
     ENR[("core.product_enriched<br/>① 接 ② ✅")]
-    REV[("待審清單")]
+    NUT[("core.nutrient_value<br/>product_nutrient ✅")]
+    REV[("review.issue<br/>待審清單 ✅")]
   end
   PH[["data/photos/<br/>包裝照片 ✅"]]
   SNAP[["data/raw/open/日期/<br/>快照檔案 ✅"]]
@@ -36,7 +37,9 @@ flowchart LR
   D --> PH
   DFILES --> DET[("core.detail_fetch<br/>product_detail／maker／photo ✅")]
   AFD{{"Airflow petfood_detail_backfill ✅<br/>每小時 300 筆"}} -.-> D
-  PROD -->|規則檢查| REV
+  PROD -->|"petfood parse-nutrition ✅<br/>營養成分文字 → 數值"| NUT
+  NUT -->|"petfood check-rules ✅<br/>R1～R6"| REV
+  ENR --> REV
   REV -->|LLM 建議值| REV
   REV -->|人核准後寫回| PROD
   AF{{"Airflow petfood_daily ✅<br/>每天 06:17"}} -.-> O
@@ -64,7 +67,9 @@ flowchart LR
 | 暫存區（`staging.open_product`） | 這次要載入的快照，用 COPY 一次寫入 10 萬筆 | PostgreSQL COPY | 先整批放進資料庫，再用 SQL 跟現有版本比，比一筆一筆在 Python 比快得多 | 完成（slice 2） |
 | 商品歷史（`core.product_version`，`load_open.py`） | 每個商品的每個版本，記生效期間；內容的 hash 變了才加新版本 | PostgreSQL JSONB、SCD Type 2 | 每日快照比對產生變動，看得到商品哪天改了什麼；原始 JSON 整筆存，欄位不用事先定死 | 完成（slice 2） |
 | 商品視圖（`core.product`、`core.product_public`） | 目前版本、欄位改成好讀的名字；public 版把個人申報者姓名遮掉 | PostgreSQL view | 查詢的人不用懂 JSONB；遮罩寫在資料庫裡，不靠每個用的人記得 | 完成（slice 2） |
-| 規則檢查 | 找缺漏、矛盾、格式錯誤 | Python | 有標準答案的問題用規則判斷，結果可重現 | 規劃中 |
+| 營養成分解析（`src/petfood/nutrition.py`、`nutrition_store.py`） | 把自由文字拆成營養素、數值、單位、上下限、基準（每 100 公克或每份），換算成每 100 公克；每個商品版本只解析一次，解析器改版就全部重來 | Python 正則表達式 | 寫法沒有統一格式但有規律；規則式結果可重現、跑 10 萬筆只要 18 秒。用 ③ 的表格當標準答案，1,866 個數值全對 | 完成（slice 6） |
+| 解析器評估（`nutrition_eval.py`，`petfood eval-nutrition`） | 拿 ③ 拆好的表格跟解析器從 ① 文字抽出的值比對，分 match、wrong、missed | Python | 第一次量只有 83.1%，抓出三個單元測試沒想到的 bug | 完成（slice 6） |
+| 規則和待審清單（`src/petfood/rules.py`、`review.issue`） | R1～R6 找問題，同一個商品、規則、欄位一列；每天重跑時更新、修好的自動標成已解決、再出現就重新打開 | Python、PostgreSQL upsert | 規則只判斷、不修改；用 upsert 同步，所以重跑不會重複，也看得到每個問題第一次和最後一次出現的時間 | 完成（slice 6） |
 | LLM 補值 | 對規則抓到的問題提出建議值和理由 | LangGraph | 寫回前要停下來等人核准，LangGraph 的 interrupt 就是做這件事 | 規劃中 |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
