@@ -237,3 +237,28 @@ def test_stops_before_the_disk_gets_too_full(conn, tmp_path):
 
     assert calls == ["F2"]
     assert summary["stopped_because"] == "low disk space"
+
+
+def test_each_product_is_committed_on_its_own(conn, tmp_path):
+    """A crash mid-batch must not lose the products already fetched."""
+    import psycopg
+
+    from tests.conftest import TEST_DSN
+
+    seed(conn, tmp_path, ["F1", "F2"])
+    conn.commit()
+    messages = {"F2": detail_message("F2")}
+
+    def handler(request):
+        food_id = json.loads(request.content)["Param"]["FoodID"]
+        if food_id == "F1":
+            raise RuntimeError("process killed")  # not a network error: no retry
+        payload = {"Success": True, "Message": json.dumps(messages[food_id], ensure_ascii=False)}
+        return httpx.Response(200, content=json.dumps(payload, ensure_ascii=False).encode())
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(RuntimeError):
+        backfill(conn, client, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep)
+
+    with psycopg.connect(TEST_DSN) as other:
+        assert other.execute("SELECT food_id FROM core.detail_fetch").fetchall() == [("F2",)]

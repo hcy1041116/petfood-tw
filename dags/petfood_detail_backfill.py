@@ -9,8 +9,8 @@ skipped without sending anything.
 from datetime import datetime
 
 import pendulum
-from airflow.exceptions import AirflowSkipException
 from airflow.sdk import dag, task
+from airflow.sdk.exceptions import AirflowSkipException
 
 LIMIT = 300  # about 20 minutes at one request every 3-4 seconds
 
