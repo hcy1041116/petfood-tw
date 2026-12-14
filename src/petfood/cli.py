@@ -13,6 +13,7 @@ from petfood import (
     load_open,
     open_data,
     profile,
+    registry_detail,
     registry_list,
 )
 
@@ -163,6 +164,23 @@ def report_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def fetch_detail_cmd(args: argparse.Namespace) -> int:
+    def show(e: dict) -> None:
+        print(
+            f"{e['food_id']}  {e['status']:<9}  {e['bytes'] / 1e3:8.1f} KB  {e['elapsed_s']:5.1f} s",
+            flush=True,
+        )
+
+    with db.connect() as conn:
+        db.migrate(conn)
+        with registry_detail.make_client() as client:
+            summary = registry_detail.backfill(
+                conn, client, Path(args.root), limit=args.limit, pause=args.pause, on_item=show
+            )
+    print(summary)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -208,6 +226,14 @@ def main(argv=None) -> int:
     p = sub.add_parser("report-coverage", help="compare sources ① and ② by food id")
     p.add_argument("--out", default="data/reports")
     p.set_defaults(func=report_coverage)
+
+    p = sub.add_parser(
+        "fetch-detail", help="backfill source ③ (weeknights 19-08 and weekends only)"
+    )
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--pause", type=float, default=registry_detail.PAUSE_S)
+    p.add_argument("--root", default="data", help="data folder for photos and raw files")
+    p.set_defaults(func=fetch_detail_cmd)
 
     args = parser.parse_args(argv)
     try:

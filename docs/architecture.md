@@ -18,7 +18,7 @@ flowchart LR
     ENR[("core.product_enriched<br/>① 接 ② ✅")]
     REV[("待審清單")]
   end
-  PH[["data/photos/<br/>包裝照片"]]
+  PH[["data/photos/<br/>包裝照片 ✅"]]
   SNAP[["data/raw/open/日期/<br/>快照檔案 ✅"]]
   RPT[["data/reports/<br/>快照報告 ✅"]]
   O -->|"petfood fetch-open ✅"| SNAP
@@ -32,14 +32,15 @@ flowchart LR
   VIEW --> ENR
   LST --> ENR
   ENR -->|"petfood report-coverage ✅"| RPT
-  D --> RAW
+  D -->|"petfood fetch-detail ✅<br/>平日晚上、週末；每筆間隔 3 秒"| DFILES[["data/raw/detail/<br/>原始 JSON（去掉 base64）✅"]]
   D --> PH
+  DFILES --> DET[("core.detail_fetch<br/>product_detail／maker／photo ✅")]
+  AFD{{"Airflow petfood_detail_backfill ✅<br/>每小時 300 筆"}} -.-> D
   PROD -->|規則檢查| REV
   REV -->|LLM 建議值| REV
   REV -->|人核准後寫回| PROD
   AF{{"Airflow petfood_daily ✅<br/>每天 06:17"}} -.-> O
   AF -.-> L
-  AF -.-> D
 ```
 
 ## 元件
@@ -53,7 +54,10 @@ flowchart LR
 | 列表狀態（`core.registry_listing`，`load_list.py`） | 一個食品編號一列，存最新的上架狀態、更新時間、業者；upsert，只讓比較新的蓋掉舊的 | PostgreSQL `ON CONFLICT` | 增量和完整抓取的資料可以任意順序載入，結果都一樣；最新的更新時間就是下次增量的 watermark | 完成（slice 3） |
 | 合併視圖（`core.product_enriched`） | ① 的目前版本 LEFT JOIN ② 的狀態 | PostgreSQL view | 用食品編號接起來，兩邊的欄位一次查得到；② 沒有的商品狀態欄位是 NULL | 完成（slice 3） |
 | 來源對照報告（`petfood report-coverage`） | 兩邊都有、只在 ①、只在 ②、品名不同的筆數和例子 | SQL FULL JOIN | 兩個來源對不上的地方，是第一批要給規則檢查的問題 | 完成（slice 3） |
-| 抓 ③ 申報網詳細 | 背景補英文品名、製造廠、照片 | Python、httpx | 這三樣只有詳細頁有；每筆夾照片，所以限速、可續抓 | 規劃中 |
+| 抓 ③ 申報網詳細（`src/petfood/registry_detail.py`） | 補英文品名、製造廠、照片；只在離峰時段（平日 19:00～08:00 和週末）跑，每筆間隔 3 秒，連續失敗 3 次或硬碟剩不到 30 GB 就停 | Python、httpx | 這三樣只有詳細頁有，每筆都夾照片（實測平均 1.2 MB），所以要慢、要能中斷續抓 | 完成（slice 5） |
+| 抓取紀錄（`core.detail_fetch`） | 每個問過的食品編號一列：成功或查無、位元組數、原始檔路徑 | PostgreSQL | 下次只挑還沒問過的，所以隨時可以中斷；查無的不會一直重問 | 完成（slice 5） |
+| 詳細欄位（`core.product_detail`、`core.product_maker`） | 英文品名、條碼、表格式營養成分、包裝規格、製造廠和代工步驟 | PostgreSQL JSONB | 表格式營養成分是第 6、7 個 slice 的標準答案；製造廠可以回答「同一家代工廠還做了哪些」 | 完成（slice 5） |
+| 補抓排程（`dags/petfood_detail_backfill.py`） | 每小時第 23 分，在允許時段內補 300 筆，不在時段就跳過 | Airflow | 跟每日 DAG 的列表抓取共用 `petfood_registry` pool，不會同時打申報網 | 完成（slice 5） |
 | 資料庫（`docker-compose.yml`） | PostgreSQL 17，本機 5434 埠；另有 `petfood_test`、`airflow` 兩個資料庫 | Docker Compose | 一行指令就有跟別人一樣的資料庫；資料放在 volume，容器重建不會不見 | 完成（slice 2） |
 | migration（`src/petfood/migrations/`、`db.py`） | 編號的 SQL 檔依序執行一次，記在 `meta.schema_migration` | SQL、psycopg 3 | 資料庫結構跟程式一起進版控，任何環境跑 `petfood db-migrate` 都會長得一樣 | 完成（slice 2） |
 | 載入紀錄（`raw.open_snapshot`） | 每份快照載入一次，記筆數和新增、修改、消失數 | PostgreSQL | 一眼看出每天變了多少；同一天重載會被擋下 | 完成（slice 2） |
@@ -64,4 +68,4 @@ flowchart LR
 | LLM 補值 | 對規則抓到的問題提出建議值和理由 | LangGraph | 寫回前要停下來等人核准，LangGraph 的 interrupt 就是做這件事 | 規劃中 |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
-| 照片 | 解碼後存成檔案 | 檔案系統 | 約 26 GB，放資料庫太重；資料庫只記路徑和 hash | 規劃中 |
+| 照片（`data/photos/`、`core.product_photo`） | base64 解碼後存成檔案，資料庫只記路徑、大小、sha256 | 檔案系統 | 全部估計 35～90 GB，放資料庫太重；sha256 可以驗證檔案沒壞、也找得到重複的照片 | 完成（slice 5） |

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from petfood import db, load_list, load_open, open_data, registry_list
+from petfood import db, load_list, load_open, open_data, registry_detail, registry_list
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 SUNDAY = 6
@@ -83,3 +83,11 @@ def report_coverage(root, date: str) -> dict:
         encoding="utf-8",
     )
     return {k: c[k] for k in ("both", "only_open", "only_list", "name_mismatch")}
+
+
+def backfill_detail(root, limit: int) -> dict:
+    """Fetch details for up to `limit` products, if inside the allowed hours."""
+    with db.connect() as conn:
+        db.migrate(conn)
+        with registry_detail.make_client() as client:
+            return registry_detail.backfill(conn, client, Path(root), limit=limit)

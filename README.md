@@ -37,6 +37,9 @@ uv run petfood fetch-list --incremental
 uv run petfood load-list
 uv run petfood report-coverage
 
+# 申報網詳細頁：補英文品名、製造廠、照片（只在平日 19:00～08:00 和週末跑）
+uv run petfood fetch-detail --limit 100
+
 # 每日排程：起 Airflow（UI 在 http://127.0.0.1:8081），petfood_daily 每天 06:17 跑
 docker compose --profile airflow up -d --build
 
