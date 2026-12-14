@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from petfood import open_data
+from petfood import http as petfood_http
 from petfood.open_data import FetchError, fetch_snapshot
 
 
@@ -84,7 +84,7 @@ def test_retries_a_busy_server_then_succeeds(tmp_path):
     snap = fetch_snapshot(client, tmp_path, "2026-12-13", page_size=10, pause=0, sleep=waits.append)
 
     assert json.loads((snap / "manifest.json").read_text())["total_rows"] == 5
-    assert waits == list(open_data.RETRY_WAITS[:2])
+    assert waits == list(petfood_http.RETRY_WAITS[:2])
     assert calls["n"] == 3
     log = json.loads((snap / "fetch_log.jsonl").read_text().splitlines()[0])
     assert log["attempts"] == 3

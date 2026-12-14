@@ -3,11 +3,18 @@
 import argparse
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from petfood import db, load_open, open_data, profile
+from petfood import (
+    db,
+    load_list,
+    load_open,
+    open_data,
+    profile,
+    registry_list,
+)
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 
@@ -88,6 +95,74 @@ def load_open_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_list_page(entry: dict) -> None:
+    print(
+        f"page {entry['page']:>4}  rows={entry['rows']:>3}  oldest={entry['oldest_update']}  "
+        f"{entry['elapsed_s']:5.1f} s  attempts={entry['attempts']}",
+        flush=True,
+    )
+
+
+def incremental_since(watermark: str | None) -> str | None:
+    """One day before the newest update loaded, so edits made around the cut are not missed."""
+    if watermark is None:
+        return None
+    newest = datetime.strptime(watermark, "%Y-%m-%d %H:%M:%S")
+    return (newest - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def fetch_list_cmd(args: argparse.Namespace) -> int:
+    since = None
+    if args.incremental:
+        with db.connect() as conn:
+            db.migrate(conn)
+            since = incremental_since(load_list.watermark(conn))
+    mode = "full" if since is None else "incremental"
+    run_id = datetime.now(TAIPEI).strftime("%Y-%m-%dT%H%M%S") + f"-{mode}"
+    print(f"{mode} run {run_id}" + (f" since {since}" if since else ""), flush=True)
+    with registry_list.make_client() as client:
+        run = registry_list.fetch_list(
+            client,
+            Path(args.out),
+            run_id,
+            since=since,
+            pause=args.pause,
+            max_pages=args.max_pages,
+            on_page=_print_list_page,
+        )
+    m = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    print(f"saved {m['rows']:,} rows in {m['pages']} pages to {run} ({m['stopped_because']})")
+    return 0
+
+
+def load_list_cmd(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    folders = [Path(f) for f in args.runs] or sorted(
+        p for p in root.iterdir() if p.is_dir() and not p.name.endswith(".partial")
+    )
+    with db.connect() as conn:
+        db.migrate(conn)
+        for folder in folders:
+            r = load_list.load_list_run(conn, folder)
+            print(f"{r.run_id}: {r.status}  rows={r.rows:,}  upserted={r.upserted:,}")
+    return 0
+
+
+def report_coverage(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        c = load_list.coverage(conn)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"coverage-{datetime.now(TAIPEI).date().isoformat()}"
+    (out / f"{name}.json").write_text(
+        json.dumps(c, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    md = load_list.render_coverage(c, f"① 開放資料和 ② 申報網列表的對照（{name[9:]}）")
+    (out / f"{name}.md").write_text(md, encoding="utf-8")
+    print(md)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +188,26 @@ def main(argv=None) -> int:
     p.add_argument("snapshots", nargs="*", help="snapshot folders; default: every one under --root")
     p.add_argument("--root", default="data/raw/open")
     p.set_defaults(func=load_open_cmd)
+
+    p = sub.add_parser("fetch-list", help="download source ② (registry list) pages")
+    p.add_argument("--out", default="data/raw/list")
+    p.add_argument(
+        "--incremental",
+        action="store_true",
+        help="stop at updates older than one day before the newest one loaded",
+    )
+    p.add_argument("--pause", type=float, default=registry_list.PAUSE_S)
+    p.add_argument("--max-pages", type=int)
+    p.set_defaults(func=fetch_list_cmd)
+
+    p = sub.add_parser("load-list", help="load source ② runs into PostgreSQL")
+    p.add_argument("runs", nargs="*", help="run folders; default: every one under --root")
+    p.add_argument("--root", default="data/raw/list")
+    p.set_defaults(func=load_list_cmd)
+
+    p = sub.add_parser("report-coverage", help="compare sources ① and ② by food id")
+    p.add_argument("--out", default="data/reports")
+    p.set_defaults(func=report_coverage)
 
     args = parser.parse_args(argv)
     try:

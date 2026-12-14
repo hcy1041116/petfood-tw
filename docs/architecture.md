@@ -14,6 +14,8 @@ flowchart LR
     STG[("staging.open_product<br/>這次的快照 ✅")]
     PROD[("core.product_version<br/>SCD Type 2 ✅")]
     VIEW[("core.product／product_public<br/>目前版本、遮個資 ✅")]
+    LST[("core.registry_listing<br/>上架狀態、更新時間 ✅")]
+    ENR[("core.product_enriched<br/>① 接 ② ✅")]
     REV[("待審清單")]
   end
   PH[["data/photos/<br/>包裝照片"]]
@@ -25,7 +27,11 @@ flowchart LR
   STG -->|比對 hash| PROD
   STG --> RAW
   PROD --> VIEW
-  L --> RAW
+  L -->|"petfood fetch-list ✅<br/>完整照編號、增量照更新時間"| LFILES[["data/raw/list/執行時間/ ✅"]]
+  LFILES -->|"petfood load-list ✅（upsert）"| LST
+  VIEW --> ENR
+  LST --> ENR
+  ENR -->|"petfood report-coverage ✅"| RPT
   D --> RAW
   D --> PH
   PROD -->|規則檢查| REV
@@ -43,7 +49,10 @@ flowchart LR
 | 抓 ① 開放資料（`src/petfood/open_data.py`） | 用 `$top`／`$skip` 分頁抓完整快照，每頁原樣存檔，附抓取紀錄 | Python、httpx | 開放資料沒有更新時間，只能整份抓再比對；一次只要 11 個請求。先寫進 `日期.partial/`，抓完才改名，所以沒有 `.partial` 的資料夾一定是完整的 | 完成（slice 1） |
 | 快照檔案（`data/raw/open/<日期>/`） | 11 個 `page-NN.json`、`fetch_log.jsonl`、`manifest.json` | 檔案系統 | 原樣保存，之後的步驟都能從原始位元組重跑；PostgreSQL 的 raw 層在 slice 2 從這裡載入 | 完成（slice 1） |
 | 快照報告（`src/petfood/profile.py`） | 總筆數、重複編號、逐欄空白數、跟另一份快照比對新增／消失／改變 | Python 標準函式庫 | 每次抓完先確認資料長得跟預期一樣，欄位變了或筆數掉了會馬上看到 | 完成（slice 1） |
-| 抓 ② 申報網列表 | 每天照更新時間抓最新的幾頁 | Python、httpx | 只有它有上架狀態和更新時間，而且不夾照片 | 規劃中 |
+| 抓 ② 申報網列表（`src/petfood/registry_list.py`） | 完整抓取照食品編號排序翻 514 頁；增量照更新時間抓到「上次最新往前一天」就停；每頁間隔 3 秒 | Python、httpx | 只有它有上架狀態和更新時間，而且不夾照片。照更新時間翻頁會因同分漏抓，所以完整抓取改照編號（ADR 0002） | 完成（slice 3） |
+| 列表狀態（`core.registry_listing`，`load_list.py`） | 一個食品編號一列，存最新的上架狀態、更新時間、業者；upsert，只讓比較新的蓋掉舊的 | PostgreSQL `ON CONFLICT` | 增量和完整抓取的資料可以任意順序載入，結果都一樣；最新的更新時間就是下次增量的 watermark | 完成（slice 3） |
+| 合併視圖（`core.product_enriched`） | ① 的目前版本 LEFT JOIN ② 的狀態 | PostgreSQL view | 用食品編號接起來，兩邊的欄位一次查得到；② 沒有的商品狀態欄位是 NULL | 完成（slice 3） |
+| 來源對照報告（`petfood report-coverage`） | 兩邊都有、只在 ①、只在 ②、品名不同的筆數和例子 | SQL FULL JOIN | 兩個來源對不上的地方，是第一批要給規則檢查的問題 | 完成（slice 3） |
 | 抓 ③ 申報網詳細 | 背景補英文品名、製造廠、照片 | Python、httpx | 這三樣只有詳細頁有；每筆夾照片，所以限速、可續抓 | 規劃中 |
 | 資料庫（`docker-compose.yml`） | PostgreSQL 17，本機 5434 埠；另有 `petfood_test`、`airflow` 兩個資料庫 | Docker Compose | 一行指令就有跟別人一樣的資料庫；資料放在 volume，容器重建不會不見 | 完成（slice 2） |
 | migration（`src/petfood/migrations/`、`db.py`） | 編號的 SQL 檔依序執行一次，記在 `meta.schema_migration` | SQL、psycopg 3 | 資料庫結構跟程式一起進版控，任何環境跑 `petfood db-migrate` 都會長得一樣 | 完成（slice 2） |

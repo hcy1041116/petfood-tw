@@ -31,6 +31,12 @@ uv run petfood fetch-open
 docker compose up -d db
 uv run petfood load-open
 
+# 申報網列表：第一次完整抓取（約 50 分鐘），之後增量；載入；兩個來源對照
+uv run petfood fetch-list
+uv run petfood fetch-list --incremental
+uv run petfood load-list
+uv run petfood report-coverage
+
 # 產生快照報告（總筆數、逐欄空白數），可以跟另一份快照比對
 uv run petfood report-open data/raw/open/<日期> --compare data/raw/open/<另一個日期>
 ```

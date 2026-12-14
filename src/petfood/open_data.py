@@ -14,16 +14,12 @@ from pathlib import Path
 
 import httpx
 
+from petfood.http import USER_AGENT, FetchError, send_with_retry
+
 BASE_URL = "https://data.moa.gov.tw/Service/OpenData/TransService.aspx"
 UNIT_ID = "wxV177kLhEE3"
 PAGE_SIZE = 9999  # the most rows the API returns per request
-USER_AGENT = "petfood-tw-research/0.1"
 TIMEOUT_S = 300.0  # pages took 8-21 s on 2026-12-12 but up to 83 s on 2026-12-13
-RETRY_WAITS = (5, 15, 45)  # seconds to wait before each retry
-
-
-class FetchError(RuntimeError):
-    pass
 
 
 def make_client() -> httpx.Client:
@@ -35,22 +31,11 @@ def _utc_now() -> str:
 
 
 def _get_page(client: httpx.Client, skip: int, top: int, sleep) -> tuple[httpx.Response, int]:
-    """GET one page, retrying network errors and 429/5xx. Returns (response, attempts)."""
+    """GET one page, retrying per `petfood.http.send_with_retry`. Returns (response, attempts)."""
     params = {"UnitId": UNIT_ID, "IsTransData": "1", "$top": str(top), "$skip": str(skip)}
-    problem = ""
-    for attempt in range(1, len(RETRY_WAITS) + 2):
-        try:
-            response = client.get(BASE_URL, params=params)
-            if response.status_code == 200:
-                return response, attempt
-            problem = f"HTTP {response.status_code}"
-            if response.status_code != 429 and response.status_code < 500:
-                break  # 4xx other than 429 will not get better by retrying
-        except httpx.TransportError as exc:
-            problem = f"{type(exc).__name__}: {exc}"
-        if attempt <= len(RETRY_WAITS):
-            sleep(RETRY_WAITS[attempt - 1])
-    raise FetchError(f"page at $skip={skip} failed after {attempt} attempts: {problem}")
+    return send_with_retry(
+        lambda: client.get(BASE_URL, params=params), f"page at $skip={skip}", sleep
+    )
 
 
 def fetch_snapshot(
