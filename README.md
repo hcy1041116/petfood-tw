@@ -37,6 +37,9 @@ uv run petfood fetch-list --incremental
 uv run petfood load-list
 uv run petfood report-coverage
 
+# 每日排程：起 Airflow（UI 在 http://127.0.0.1:8081），petfood_daily 每天 06:17 跑
+docker compose --profile airflow up -d --build
+
 # 產生快照報告（總筆數、逐欄空白數），可以跟另一份快照比對
 uv run petfood report-open data/raw/open/<日期> --compare data/raw/open/<另一個日期>
 ```

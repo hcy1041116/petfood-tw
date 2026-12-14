@@ -37,7 +37,7 @@ flowchart LR
   PROD -->|規則檢查| REV
   REV -->|LLM 建議值| REV
   REV -->|人核准後寫回| PROD
-  AF{{"Airflow<br/>每日排程"}} -.-> O
+  AF{{"Airflow petfood_daily ✅<br/>每天 06:17"}} -.-> O
   AF -.-> L
   AF -.-> D
 ```
@@ -62,5 +62,6 @@ flowchart LR
 | 商品視圖（`core.product`、`core.product_public`） | 目前版本、欄位改成好讀的名字；public 版把個人申報者姓名遮掉 | PostgreSQL view | 查詢的人不用懂 JSONB；遮罩寫在資料庫裡，不靠每個用的人記得 | 完成（slice 2） |
 | 規則檢查 | 找缺漏、矛盾、格式錯誤 | Python | 有標準答案的問題用規則判斷，結果可重現 | 規劃中 |
 | LLM 補值 | 對規則抓到的問題提出建議值和理由 | LangGraph | 寫回前要停下來等人核准，LangGraph 的 interrupt 就是做這件事 | 規劃中 |
-| 排程 | 每天依序跑抓取、載入、檢查 | Airflow 3 | 延續 airflow-etl 的經驗；看得到每天跑的紀錄，失敗會重試 | 規劃中 |
+| 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
+| Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
 | 照片 | 解碼後存成檔案 | 檔案系統 | 約 26 GB，放資料庫太重；資料庫只記路徑和 hash | 規劃中 |
