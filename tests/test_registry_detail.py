@@ -150,6 +150,7 @@ def test_raw_file_keeps_everything_but_the_base64(conn, tmp_path):
     photo = raw["_Files"][0]
     assert "FileBase64string" not in photo
     assert photo["sha256"] == hashlib.sha256(PNG).hexdigest()
+    assert (photo["repaired"], photo["size_matches_registry"]) == (False, True)
     assert raw["_FoodDetail"][0]["FoodEName"] == "BEEF"
 
 
@@ -262,3 +263,96 @@ def test_each_product_is_committed_on_its_own(conn, tmp_path):
 
     with psycopg.connect(TEST_DSN) as other:
         assert other.execute("SELECT food_id FROM core.detail_fetch").fetchall() == [("F2",)]
+
+
+def test_a_broken_photo_is_skipped_but_the_rest_is_kept(conn, tmp_path):
+    seed(conn, tmp_path, ["F1"])
+    msg = detail_message("F1")
+    msg["_Files"][0]["FileBase64string"] = "QUJD" + "A"  # 5 characters: not valid base64
+    client, _ = serve({"F1": msg})
+
+    summary = backfill(conn, client, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep)
+
+    assert summary["ok"] == 1
+    assert fetch_all(conn, "SELECT english_name FROM core.product_detail") == [("BEEF",)]
+    assert fetch_all(conn, "SELECT oem_name FROM core.product_maker") == [("Inaba Pet Food",)]
+    assert fetch_all(conn, "SELECT count(*) FROM core.product_photo") == [(0,)]
+    ((raw_path,),) = fetch_all(conn, "SELECT raw_path FROM core.detail_fetch")
+    photo = json.loads((tmp_path / raw_path).read_text())["_Files"][0]
+    assert "invalid base64" in photo["error"] and "FileBase64string" not in photo
+
+
+def test_an_unexpected_error_on_one_product_does_not_block_the_queue(conn, tmp_path, monkeypatch):
+    from petfood import registry_detail
+
+    seed(conn, tmp_path, ["F1", "F2", "F3"])
+    client, calls = serve({i: detail_message(i) for i in ["F1", "F2", "F3"]})
+    real_store = registry_detail.store
+
+    def store(conn_, food_id, *args):
+        if food_id == "F2":
+            raise ValueError("something nobody expected")
+        return real_store(conn_, food_id, *args)
+
+    monkeypatch.setattr(registry_detail, "store", store)
+
+    summary = backfill(conn, client, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep)
+    again = backfill(conn, client, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep)
+
+    assert (summary["ok"], summary["error"]) == (2, 1)
+    assert fetch_all(
+        conn, "SELECT food_id, status, error FROM core.detail_fetch WHERE status <> 'ok'"
+    ) == [("F2", "error", "ValueError: something nobody expected")]
+    assert again["stopped_because"] == "no candidates left"
+    assert calls.count("F2") == 1
+
+
+def test_a_photo_mangled_by_the_servers_table_renaming_is_repaired():
+    # F202611100018: the registry renames DataSet tables by plain text replacement
+    # (Table -> _FoodDetail), which also hits "Table" inside a photo's base64
+    from petfood.registry_detail import decode_photo
+
+    original = base64.b64decode("TableABCQUJD")
+    mangled = "_FoodDetailABCQUJD"
+
+    data, repaired = decode_photo(mangled, len(original))
+
+    assert (data, repaired) == (original, True)
+
+
+def test_a_repair_is_accepted_only_when_the_size_matches():
+    from petfood.registry_detail import decode_photo
+
+    with pytest.raises(ValueError, match="invalid base64"):
+        decode_photo("_FoodDetailABCQUJD", 999)
+
+
+def test_a_normal_photo_is_not_marked_repaired():
+    from petfood.registry_detail import decode_photo
+
+    assert decode_photo(base64.b64encode(PNG).decode(), len(PNG)) == (PNG, False)
+
+
+def test_refetching_given_ids_replaces_what_was_stored(conn, tmp_path):
+    seed(conn, tmp_path, ["F1", "F2"])
+    client, _ = serve({"F1": detail_message("F1", ename="OLD"), "F2": detail_message("F2")})
+    backfill(conn, client, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep)
+    client2, calls2 = serve({"F1": detail_message("F1", ename="NEW")})
+
+    summary = backfill(
+        conn, client2, tmp_path, limit=10, now=lambda: NIGHT, sleep=no_sleep, ids=["F1"]
+    )
+
+    assert calls2 == ["F1"] and summary["ok"] == 1
+    assert fetch_all(conn, "SELECT food_id, english_name FROM core.product_detail ORDER BY 1") == [
+        ("F1", "NEW"),
+        ("F2", "BEEF"),
+    ]
+    assert fetch_all(conn, "SELECT count(*) FROM core.product_photo WHERE food_id = 'F1'") == [(1,)]
+
+
+def test_a_clean_photo_is_kept_even_if_the_registry_size_is_off():
+    # F202612040001: a complete JPEG of 675,116 bytes, the registry says 636,633
+    from petfood.registry_detail import decode_photo
+
+    assert decode_photo(base64.b64encode(PNG).decode(), len(PNG) + 7) == (PNG, False)

@@ -5,7 +5,9 @@ source. Following ADR 0001 it runs slowly in the background:
 
 - only off-peak, to keep the load low: weeknights 19:00-08:00 and weekends (Asia/Taipei)
 - one request at a time, `pause` seconds apart, honest User-Agent
-- resumable: `core.detail_fetch` records every product asked for
+- resumable: `core.detail_fetch` records every product asked for, including
+  one that could not be stored ('error', with the reason), so a single bad
+  record never blocks the queue
 - stops after `max_failures` failed products in a row, or when free disk space
   drops below `min_free_bytes`
 
@@ -13,6 +15,7 @@ Photos are decoded into files; the raw JSON is kept without the base64 text.
 """
 
 import base64
+import binascii
 import hashlib
 import json
 import re
@@ -96,13 +99,62 @@ def _barcode(detail: dict) -> str | None:
     return None
 
 
+# The registry turns its DataSet tables into JSON keys by plain text replacement
+# (Table -> _FoodDetail, Table1 -> _Nutrient, ...). The replacement also hits
+# those words inside a photo's base64, so undo it. Found 2026-12-16 on
+# F202611100018: undoing "_FoodDetail" gave exactly FileSize bytes and a PNG whose
+# 52 chunk CRCs all check out.
+SERVER_RENAMES = {
+    "_FoodDetail": "Table",
+    "_Nutrient": "Table1",
+    "_Oems": "Table2",
+    "_Files": "Table3",
+    "FoodDataUnits": "Table4",
+}
+
+
+def decode_photo(b64: str, file_size: int | None) -> tuple[bytes, bool]:
+    """(bytes, repaired).
+
+    Clean base64 of the right size is used as is. Otherwise undo the server's
+    renames and use that only if it gives exactly file_size bytes. Clean base64
+    of another size is still a whole image (the registry's FileSize can be off,
+    e.g. F202612040001 is a complete JPEG 38 KB larger), so it is kept.
+    """
+    try:
+        direct = base64.b64decode(b64, validate=True)
+    except binascii.Error as exc:
+        direct, direct_error = None, exc
+    if direct is not None and (not file_size or len(direct) == file_size):
+        return direct, False
+    fixed = b64
+    for renamed, original in SERVER_RENAMES.items():
+        fixed = fixed.replace(renamed, original)
+    if fixed != b64:
+        try:
+            repaired = base64.b64decode(fixed, validate=True)
+            if not file_size or len(repaired) == file_size:
+                return repaired, True
+        except binascii.Error:
+            pass
+    if direct is not None:
+        return direct, False
+    raise ValueError(f"invalid base64: {direct_error}")
+
+
 def save_files(root: Path, food_id: str, message: dict) -> tuple[str, list[dict]]:
     """Write photos and the raw JSON (base64 replaced by path and hash)."""
     shard = food_id[:7]
     photos = []
     files = []
     for seq, f in enumerate(message.get("_Files") or [], start=1):
-        data = base64.b64decode(f.get("FileBase64string") or "")
+        kept = {k: v for k, v in f.items() if k != "FileBase64string"}
+        try:
+            data, repaired = decode_photo(f.get("FileBase64string") or "", f.get("FileSize"))
+        except ValueError as exc:
+            # a photo we cannot decode: keep the product without it
+            files.append({**kept, "seq": seq, "error": str(exc)})
+            continue
         ext = _ext(f.get("FileExt"))
         rel = Path("photos") / shard / f"{food_id}-{seq}.{ext}"
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -116,8 +168,15 @@ def save_files(root: Path, food_id: str, message: dict) -> tuple[str, list[dict]
             "path": str(rel),
         }
         photos.append(photo)
-        kept = {k: v for k, v in f.items() if k != "FileBase64string"}
-        files.append({**kept, "path": photo["path"], "sha256": photo["sha256"]})
+        files.append(
+            {
+                **kept,
+                "path": photo["path"],
+                "sha256": photo["sha256"],
+                "repaired": repaired,
+                "size_matches_registry": not f.get("FileSize") or len(data) == int(f["FileSize"]),
+            }
+        )
     raw = {**message, "_Files": files}
     raw_rel = Path("raw") / "detail" / shard / f"{food_id}.json"
     (root / raw_rel).parent.mkdir(parents=True, exist_ok=True)
@@ -175,6 +234,13 @@ def store(conn, food_id, message, raw_path, photos, response_bytes) -> None:
         )
 
 
+def forget(conn: psycopg.Connection, ids: list[str]) -> None:
+    """Remove stored detail for `ids`, so they can be fetched again."""
+    with conn.transaction():
+        for table in ("product_photo", "product_maker", "product_detail", "detail_fetch"):
+            conn.execute(f"DELETE FROM core.{table} WHERE food_id = ANY(%s)", (ids,))
+
+
 def backfill(
     conn: psycopg.Connection,
     client: httpx.Client,
@@ -188,10 +254,13 @@ def backfill(
     max_failures: int = 3,
     disk_free=lambda path: shutil.disk_usage(path).free,
     min_free_bytes: float = MIN_FREE_BYTES,
+    ids: list[str] | None = None,
 ) -> dict:
+    """Fetch up to `limit` products not asked for yet, or exactly `ids` again
+    (their stored detail is replaced)."""
     root = Path(root)
     now = now or (lambda: datetime.now(TAIPEI))
-    summary = {"ok": 0, "not_found": 0, "failed": 0, "bytes": 0, "stopped_because": ""}
+    summary = {"ok": 0, "not_found": 0, "error": 0, "failed": 0, "bytes": 0, "stopped_because": ""}
     log_dir = root / "raw" / "detail" / "_log"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"{now().astimezone(TAIPEI).date().isoformat()}.jsonl"
@@ -199,7 +268,11 @@ def backfill(
     if not in_window(now()):
         summary["stopped_because"] = "outside window"
         return summary
-    ids = candidates(conn, limit)  # conn autocommits: each product commits on its own
+    if ids is None:
+        ids = candidates(conn, limit)  # conn autocommits: each product commits on its own
+    else:
+        ids = list(ids)[:limit]
+        forget(conn, ids)
     consecutive = 0
     with open(log_path, "a", encoding="utf-8") as log:
         for i, food_id in enumerate(ids):
@@ -229,19 +302,28 @@ def backfill(
                 continue
             consecutive = 0
             body = response.content
-            message = parse_detail(body)
-            with conn.transaction():
-                if message is None:
-                    conn.execute(
-                        "INSERT INTO core.detail_fetch (food_id, status, response_bytes)"
-                        " VALUES (%s, 'not_found', %s)",
-                        (food_id, len(body)),
-                    )
-                    status = "not_found"
-                else:
-                    raw_path, photos = save_files(root, food_id, message)
-                    store(conn, food_id, message, raw_path, photos, len(body))
-                    status = "ok"
+            try:
+                message = parse_detail(body)
+                with conn.transaction():
+                    if message is None:
+                        conn.execute(
+                            "INSERT INTO core.detail_fetch (food_id, status, response_bytes)"
+                            " VALUES (%s, 'not_found', %s)",
+                            (food_id, len(body)),
+                        )
+                        status = "not_found"
+                    else:
+                        raw_path, photos = save_files(root, food_id, message)
+                        store(conn, food_id, message, raw_path, photos, len(body))
+                        status = "ok"
+            except Exception as exc:  # noqa: BLE001 - one bad record must not block the queue
+                # a poison record: note why and move on; it is not picked again
+                status = "error"
+                conn.execute(
+                    "INSERT INTO core.detail_fetch (food_id, status, response_bytes, error)"
+                    " VALUES (%s, 'error', %s, %s)",
+                    (food_id, len(body), f"{type(exc).__name__}: {exc}"),
+                )
             summary[status] += 1
             summary["bytes"] += len(body)
             entry.update(

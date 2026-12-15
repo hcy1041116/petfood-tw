@@ -177,7 +177,13 @@ def fetch_detail_cmd(args: argparse.Namespace) -> int:
         db.migrate(conn)
         with registry_detail.make_client() as client:
             summary = registry_detail.backfill(
-                conn, client, Path(args.root), limit=args.limit, pause=args.pause, on_item=show
+                conn,
+                client,
+                Path(args.root),
+                limit=args.limit,
+                pause=args.pause,
+                on_item=show,
+                ids=args.ids,
             )
     print(summary)
     return 0
@@ -267,6 +273,7 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, default=100)
     p.add_argument("--pause", type=float, default=registry_detail.PAUSE_S)
     p.add_argument("--root", default="data", help="data folder for photos and raw files")
+    p.add_argument("--ids", nargs="+", help="fetch exactly these food ids again")
     p.set_defaults(func=fetch_detail_cmd)
 
     p = sub.add_parser("parse-nutrition", help="parse nutrition text of new product versions")
