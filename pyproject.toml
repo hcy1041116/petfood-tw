@@ -6,7 +6,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
+    "langgraph>=1.3.3",
+    "langgraph-checkpoint-postgres>=3.3.0",
+    "openai>=3.71.0",
     "psycopg[binary]>=3.3.10",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]
@@ -28,6 +33,7 @@ packages = ["src/petfood"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: calls the real LLM API and costs money; runs only with LIVE=1"]
 
 [tool.ruff]
 line-length = 100

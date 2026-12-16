@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 from petfood import (
     db,
+    llm,
+    llm_eval,
     load_list,
     load_open,
     nutrition_eval,
@@ -17,6 +19,9 @@ from petfood import (
     profile,
     registry_detail,
     registry_list,
+    review,
+    review_flow,
+    rules,
 )
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -221,6 +226,86 @@ def eval_nutrition_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _tokens(usage: dict) -> str:
+    return (
+        f"input {usage.get('prompt_tokens', 0):,}  output {usage.get('completion_tokens', 0):,}"
+        f"  calls {usage.get('calls', 0)}  (today, UTC: {llm.tokens_used_today():,})"
+    )
+
+
+def suggest_cmd(args: argparse.Namespace) -> int:
+    """Ask the LLM about open R2/R3 issues; each run then waits for a person."""
+    usage: dict = {}
+    failed = 0
+    with db.connect() as conn, review_flow.checkpointer() as saver:
+        db.migrate(conn)
+        graph = review_flow.build_graph(conn, saver, usage=usage)
+        todo = review_flow.candidates(conn, args.rule, args.limit)
+        print(
+            f"{len(todo)} issues to suggest for (rule={args.rule or 'R2+R3'}, limit={args.limit})"
+        )
+        for issue_id in todo:
+            try:
+                state = review_flow.start(graph, issue_id)
+            except (llm.LLMConfigError, llm.LLMBudgetError):
+                raise
+            except llm.LLMError as exc:
+                failed += 1
+                print(f"issue {issue_id}: LLM error, skipped: {exc}", flush=True)
+                continue
+            if state.get("outcome") == "skipped":
+                print(f"issue {issue_id}: no longer open, skipped", flush=True)
+                continue
+            s = review_flow.get_suggestion(conn, state["suggestion_id"])
+            print(
+                f"{s['food_id']}  issue {issue_id}  {s['ai_output']['kind']:<10}"
+                f"  {'BLOCKED' if s['blocked'] else 'ok':<7}"
+                f"  tokens {s['prompt_tokens']}+{s['completion_tokens']}",
+                flush=True,
+            )
+    print(f"tokens: {_tokens(usage)}")
+    return 1 if failed else 0
+
+
+def review_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn, review_flow.checkpointer() as saver:
+        db.migrate(conn)
+        graph = review_flow.build_graph(conn, saver)
+        recovered = review_flow.resume_decided(conn, graph)
+        if recovered:
+            print(f"finished {recovered} decision(s) saved before an interruption")
+        try:
+            counts = review.review(conn, graph, rule=args.rule)
+        except (KeyboardInterrupt, EOFError):
+            counts = None
+            print("\n已中斷。做過的決定都存檔了，下次從還沒審的開始。")
+        if recovered or (counts and (counts["approved"] or counts["edited"])):
+            print("重跑規則，讓寫回的值生效……", flush=True)
+            print(json.dumps(rules.run_rules(conn), ensure_ascii=False))
+        print()
+        print(review.render_summary(review.summary(conn)))
+    return 0
+
+
+def review_summary_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        db.migrate(conn)
+        print(review.render_summary(review.summary(conn)))
+    return 0
+
+
+def eval_llm_cmd(args: argparse.Namespace) -> int:
+    def show(food_id: str, wrong: int, calls: int) -> None:
+        print(f"{food_id}  wrong cases {wrong}  (calls so far {calls})", flush=True)
+
+    with db.connect() as conn:
+        result = llm_eval.run(conn, args.limit, on_product=show)
+    print(llm_eval.render(result))
+    print(f"cases: {llm_eval.save(result, Path(args.root) / 'reports')}")
+    print(f"tokens: {_tokens(result['usage'])}")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -286,9 +371,29 @@ def main(argv=None) -> int:
     p = sub.add_parser("eval-nutrition", help="compare the parser with the registry's tables")
     p.set_defaults(func=eval_nutrition_cmd)
 
+    p = sub.add_parser("suggest", help="ask the LLM for suggestions on R2/R3 issues (costs money)")
+    p.add_argument("--limit", type=int, required=True, help="how many issues; start with 5")
+    p.add_argument("--rule", choices=["R2", "R3"])
+    p.set_defaults(func=suggest_cmd)
+
+    p = sub.add_parser("review", help="review pending suggestions in the terminal")
+    p.add_argument("--rule", choices=["R2", "R3"])
+    p.set_defaults(func=review_cmd)
+
+    p = sub.add_parser("review-summary", help="decisions and tokens so far")
+    p.set_defaults(func=review_summary_cmd)
+
+    p = sub.add_parser("eval-llm", help="score the LLM against the registry's tables (costs money)")
+    p.add_argument("--limit", type=int, required=True, help="how many products; start with 5")
+    p.add_argument("--root", default="data")
+    p.set_defaults(func=eval_llm_cmd)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
+    except llm.LLMError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except (open_data.FetchError, load_open.LoadError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

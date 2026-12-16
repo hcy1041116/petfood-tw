@@ -10,5 +10,9 @@
 - **listed**／**delisted**（上架／下架）：申報網上的商品狀態，對應 `OpenFlag` 的 Y／N。
 - **individual filer**（個人申報者）：以個人身分申報的業者，名稱就是本人姓名，公開時要遮掉。
 - **rule**（規則）：判斷一筆商品有沒有問題的程式，例如「營養成分空白」。
-- **suggestion**（建議值）：LLM 針對規則找到的問題提出的修正，附理由，核准前不會寫回。
-- **review queue**（待審清單）：等人核准或退回的建議值。
+- **issue**（問題）：規則找到的一筆問題，存在 `review.issue`，同一個商品、規則、欄位只有一列；資料修好後自動標成 resolved。
+- **suggestion**（建議值）：LLM 針對 R2、R3 問題提出的修正，附理由和逐字引用的原文，存在 `review.suggestion`，核准前不會寫回。分三種：**extract**（讀到數值）、**no_value**（原文沒有數值）、**unreliable**（原文自相矛盾，這些營養素不能用）。
+- **blocked**（擋下）：建議沒通過檢查（引用不在原文、數字不在引用裡、問題沒解決、出現新問題），不能原樣核准，只能修改或退回。
+- **review queue**（待審清單）：等人處理的東西：規則找到、還沒解決的問題，和狀態是 pending 的建議值。
+- **decision**（決定）：人對建議值的處理：approved（核准）、edited（修改，改完跟原本一樣算核准）、rejected（退回，一定要寫理由）。每個決定都記在只新增不修改的 `review.decision`。
+- **write back**（寫回）：把核准的建議寫進 `core.nutrient_curated`，綁在商品版本上；`core.product_nutrient` 優先用它，原始資料不改。

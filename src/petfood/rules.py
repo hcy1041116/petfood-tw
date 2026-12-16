@@ -6,7 +6,7 @@ one row in `review.issue` keyed by (food_id, rule_id, field):
 | rule | severity | checks |
 |---|---|---|
 | R1 | error | a required field is empty or only whitespace |
-| R2 | warn  | the nutrition text has no number the parser can read |
+| R2 | warn  | the nutrition text has no number the parser can read (and no approved reading) |
 | R3 | error | an amount over 100 g per 100 g, or lower bounds that add up to more than 100 % |
 | R4 | warn  | moisture against the registry's own category definition (半溼性 = 20-35 %) |
 | R5 | warn  | the suitable-for text names neither dogs nor cats |
@@ -53,6 +53,75 @@ def _issue(food_id, rule, field, severity, message, evidence) -> dict:
     }
 
 
+def check_nutrients(nut: dict[str, tuple], item_type: str | None) -> list[tuple]:
+    """R3 and R4 on one product's nutrients: {key: (per_100g, bound, raw)} ->
+    [(rule, field, severity, message, evidence)].
+
+    Pure, so the daily rules and the check on an LLM suggestion are the same code.
+    """
+    found: list[tuple] = []
+    for key, (per100, _bound, raw) in nut.items():
+        if key != "energy" and per100 is not None and per100 > 100:
+            found.append(
+                (
+                    "R3",
+                    key,
+                    "error",
+                    f"每 100 公克超過 100 公克（{per100:g}）",
+                    {"per_100g": per100, "raw": raw},
+                )
+            )
+    # amounts the label guarantees at least (min) or states; one already over 100
+    # is reported above and left out here
+    lower = {
+        k: nut[k][0]
+        for k in MASS_FOR_SUM
+        if k in nut
+        and nut[k][0] is not None
+        and nut[k][0] <= 100
+        and nut[k][1] in (None, "approx", "min")
+    }
+    if sum(lower.values()) > SUM_TOLERANCE:
+        found.append(
+            (
+                "R3",
+                "nutrition_sum",
+                "error",
+                f"至少要有的成分加起來超過 100%（{sum(lower.values()):g}%）",
+                {"values": lower},
+            )
+        )
+
+    if "moisture" in nut and nut["moisture"][0] is not None and item_type:
+        m, bound, raw = nut["moisture"]
+        low, high = SEMI_RANGE
+        # the stated number is a floor (min), a ceiling (max), or the amount itself;
+        # flag only what the label makes certain
+        surely_low = m < low and bound != "min"
+        surely_high = m > high and bound != "max"
+        if SEMI_MOIST in item_type and (surely_low or surely_high):
+            found.append(
+                (
+                    "R4",
+                    "moisture",
+                    "warn",
+                    f"半溼性飼糧的水分應在 20～35%，標示是 {raw}",
+                    {"moisture": m, "bound": bound, "item_type": item_type},
+                )
+            )
+        elif item_type == "乾飼糧" and m >= low and bound != "max":
+            found.append(
+                (
+                    "R4",
+                    "moisture",
+                    "warn",
+                    f"乾飼糧的水分達 20% 以上，照申報網的分類已屬半溼性，標示是 {raw}",
+                    {"moisture": m, "bound": bound, "item_type": item_type},
+                )
+            )
+    return found
+
+
 def find_issues(conn: psycopg.Connection) -> list[dict]:
     products = conn.execute(
         "SELECT food_id, name, item_type, ingredients, nutrition_text, suitable_for"
@@ -67,6 +136,14 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
         r[0]: r[1]
         for r in conn.execute(
             "SELECT np.food_id, np.n_values FROM core.nutrition_parse np"
+            " JOIN core.product_version pv USING (version_id) WHERE pv.is_current"
+        )
+    }
+    # a person has already said what this version's nutrition text holds (R2 answered)
+    curated = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT c.food_id FROM core.nutrition_curation c"
             " JOIN core.product_version pv USING (version_id) WHERE pv.is_current"
         )
     }
@@ -88,7 +165,7 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
                     _issue(food_id, "R1", field, "error", f"{label}是空白的", {"value": row[field]})
                 )
 
-        if not _blank(nut_text) and counted.get(food_id, 0) == 0:
+        if not _blank(nut_text) and counted.get(food_id, 0) == 0 and food_id not in curated:
             issues.append(
                 _issue(
                     food_id,
@@ -100,70 +177,10 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
                 )
             )
 
-        nut = nutrients.get(food_id, {})
-        for key, (per100, _bound, raw) in nut.items():
-            if key != "energy" and per100 is not None and per100 > 100:
-                issues.append(
-                    _issue(
-                        food_id,
-                        "R3",
-                        key,
-                        "error",
-                        f"每 100 公克超過 100 公克（{per100:g}）",
-                        {"per_100g": per100, "raw": raw},
-                    )
-                )
-        # amounts the label guarantees at least (min) or states; one already over 100
-        # is reported above and left out here
-        lower = {
-            k: nut[k][0]
-            for k in MASS_FOR_SUM
-            if k in nut
-            and nut[k][0] is not None
-            and nut[k][0] <= 100
-            and nut[k][1] in (None, "approx", "min")
-        }
-        if sum(lower.values()) > SUM_TOLERANCE:
-            issues.append(
-                _issue(
-                    food_id,
-                    "R3",
-                    "nutrition_sum",
-                    "error",
-                    f"至少要有的成分加起來超過 100%（{sum(lower.values()):g}%）",
-                    {"values": lower},
-                )
-            )
-
-        if "moisture" in nut and nut["moisture"][0] is not None and item_type:
-            m, bound, raw = nut["moisture"]
-            low, high = SEMI_RANGE
-            # the stated number is a floor (min), a ceiling (max), or the amount itself;
-            # flag only what the label makes certain
-            surely_low = m < low and bound != "min"
-            surely_high = m > high and bound != "max"
-            if SEMI_MOIST in item_type and (surely_low or surely_high):
-                issues.append(
-                    _issue(
-                        food_id,
-                        "R4",
-                        "moisture",
-                        "warn",
-                        f"半溼性飼糧的水分應在 20～35%，標示是 {raw}",
-                        {"moisture": m, "bound": bound, "item_type": item_type},
-                    )
-                )
-            elif item_type == "乾飼糧" and m >= low and bound != "max":
-                issues.append(
-                    _issue(
-                        food_id,
-                        "R4",
-                        "moisture",
-                        "warn",
-                        f"乾飼糧的水分達 20% 以上，照申報網的分類已屬半溼性，標示是 {raw}",
-                        {"moisture": m, "bound": bound, "item_type": item_type},
-                    )
-                )
+        for rule, field, severity, message, evidence in check_nutrients(
+            nutrients.get(food_id, {}), item_type
+        ):
+            issues.append(_issue(food_id, rule, field, severity, message, evidence))
 
         if not _blank(suitable) and species(suitable) is None:
             issues.append(
