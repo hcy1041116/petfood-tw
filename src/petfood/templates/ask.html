@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}用一句話找{% endblock %}
+{% block content %}
+<form class="search" method="get" action="/ask">
+  <input type="search" name="q" value="{{ q }}" placeholder="例如：貓乾糧 不要魚底" aria-label="用一句話描述想找的商品">
+  <button type="submit">找</button>
+</form>
+<p class="muted">例子：{% for e in examples %}<a href="/ask?q={{ e | urlencode }}">{{ e }}</a>{% if not loop.last %}・{% endif %}{% endfor %}</p>
+<p class="muted">AI 先把這句話轉成條件，條件由資料庫精確篩選；最後 AI 依篩出的商品寫一段說明，引用的原文都經過檢查。疾病、療效、價格本站不判斷。</p>
+
+{% if error %}
+<div class="warn-box"><strong>沒辦法查詢：</strong>{{ error }}</div>
+{% endif %}
+
+{% if result %}
+<h2>我理解的條件</h2>
+{% if result.described %}
+<div class="conds">{% for d in result.described %}<span class="pill">{{ d }}</span>{% endfor %}</div>
+{% else %}
+<p>沒有讀出任何條件，下面列出全部商品。</p>
+{% endif %}
+{% if result.conditions.semantic and not result.semantic_used %}
+<p class="muted">「{{ result.conditions.semantic }}」目前沒有用來排序（向量還沒建好）。</p>
+{% endif %}
+{% for u in result.conditions.unsupported %}
+<div class="warn-box">{{ u }}</div>
+{% endfor %}
+
+{% if result.answer %}
+<div class="answer">
+  <p><strong>AI 整理</strong>（只根據下面的商品和它們的申報原文）</p>
+  <p>{{ result.answer.summary }}</p>
+  {% if result.answer.picks %}
+  <ul>
+    {% for p in result.answer.picks %}
+    <li><a href="/food/{{ p.food_id }}">{{ p.food_id }}</a>：{{ p.reason }}<br><span class="muted">原文：</span><code class="raw">{{ p.quote }}</code></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% elif result.answer_problems %}
+<div class="warn-box">AI 的說明沒通過檢查，所以不顯示（{{ result.answer_problems | join("；") }}）。下面的結果是資料庫依條件篩的，不受影響。</div>
+{% endif %}
+
+<p><strong>{{ "{:,}".format(result.total) }}</strong> 筆符合{% if result.total > result.rows | length %}，列出前 {{ result.rows | length }} 筆{% endif %}</p>
+{% if result.rows %}
+<table>
+  <thead><tr><th>品名</th><th>種類</th><th>適用寵物</th><th>為什麼符合</th></tr></thead>
+  <tbody>
+  {% for r in result.rows %}
+  <tr>
+    <td><a href="/food/{{ r.food_id }}">{{ r.name or "（品名空白）" }}</a><div class="muted">{{ r.food_id }}</div></td>
+    <td>{{ r.item_type or "" }}</td>
+    <td>{{ r.suitable_for or "" }}</td>
+    <td>{% if r.evidence %}<ul class="ev">{% for e in r.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+        {% if r.similarity is not none %}<span class="muted">相似度 {{ "%.2f" | format(r.similarity) }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>沒有符合的商品。可以減少條件再試一次。</p>
+{% endif %}
+{% endif %}
+{% endblock %}

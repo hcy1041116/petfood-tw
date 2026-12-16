@@ -51,7 +51,15 @@ flowchart LR
   CUR -->|"product_nutrient 優先用核准值"| NUT
   NUT -.->|"重跑規則：問題自動解決"| REV
   DET -->|"petfood eval-llm ✅<br/>表格當標準答案"| RPT
-  WEB[["本機網頁 petfood serve ✅<br/>搜尋、商品頁三層"]]
+  WEB[["本機網頁 petfood serve ✅<br/>搜尋、商品頁三層、用一句話找"]]
+  NLQ[("search.nl_query<br/>問句 → 條件、回答（快取）✅")]
+  EMB[("search.product_embedding<br/>pgvector halfvec(1536) ✅")]
+  EAPI[["OpenAI text-embedding-3-small<br/>付費，目前 5 筆 ✅"]]
+  VIEW -->|"petfood embed --limit N"| EMB
+  EAPI -.-> EMB
+  WEB -->|"/ask：LLM 轉條件 → SQL 篩 → 相似度排 → LLM 附引用回答"| NLQ
+  API -.->|"條件、回答"| NLQ
+  EMB -.->|"模糊需求排序"| WEB
   VIEW -->|"申報原文（遮個資）"| WEB
   NUT -->|"自動整理、乾物比"| WEB
   REV -->|"疑點（R1～R5）"| WEB
@@ -75,7 +83,7 @@ flowchart LR
 | 抓取紀錄（`core.detail_fetch`） | 每個問過的食品編號一列：成功或查無、位元組數、原始檔路徑 | PostgreSQL | 下次只挑還沒問過的，所以隨時可以中斷；查無的不會一直重問 | 完成（slice 5） |
 | 詳細欄位（`core.product_detail`、`core.product_maker`） | 英文品名、條碼、表格式營養成分、包裝規格、製造廠和代工步驟 | PostgreSQL JSONB | 表格式營養成分是第 6、7 個 slice 的標準答案；製造廠可以回答「同一家代工廠還做了哪些」 | 完成（slice 5） |
 | 補抓排程（`dags/petfood_detail_backfill.py`） | 每小時第 23 分，在允許時段內補 300 筆，不在時段就跳過 | Airflow | 跟每日 DAG 的列表抓取共用 `petfood_registry` pool，不會同時打申報網 | 完成（slice 5） |
-| 資料庫（`docker-compose.yml`） | PostgreSQL 17，本機 5434 埠；另有 `petfood_test`、`airflow` 兩個資料庫 | Docker Compose | 一行指令就有跟別人一樣的資料庫；資料放在 volume，容器重建不會不見 | 完成（slice 2） |
+| 資料庫（`docker-compose.yml`、`docker/db.Dockerfile`） | PostgreSQL 17 加 pgvector，本機 5434 埠；另有 `petfood_test`、`airflow` 兩個資料庫 | Docker Compose | 一行指令就有跟別人一樣的資料庫；資料放在 volume，容器重建不會不見。pgvector 用 apt 裝在同一個官方映像檔上（slice 9），資料 volume 不用搬 | 完成（slice 2、9） |
 | migration（`src/petfood/migrations/`、`db.py`） | 編號的 SQL 檔依序執行一次，記在 `meta.schema_migration` | SQL、psycopg 3 | 資料庫結構跟程式一起進版控，任何環境跑 `petfood db-migrate` 都會長得一樣 | 完成（slice 2） |
 | 載入紀錄（`raw.open_snapshot`） | 每份快照載入一次，記筆數和新增、修改、消失數 | PostgreSQL | 一眼看出每天變了多少；同一天重載會被擋下 | 完成（slice 2） |
 | 暫存區（`staging.open_product`） | 這次要載入的快照，用 COPY 一次寫入 10 萬筆 | PostgreSQL COPY | 先整批放進資料庫，再用 SQL 跟現有版本比，比一筆一筆在 Python 比快得多 | 完成（slice 2） |
@@ -92,6 +100,10 @@ flowchart LR
 | LLM 評估（`src/petfood/llm_eval.py`，`petfood eval-llm`） | 用申報網表格當標準答案，分三類量：讀到數值、空白格不亂填、沒列的不亂填，加上上下限 | `numeric_match` | 跟解析器同一份標準答案；空標準答案量「該拒答時拒答」 | 完成（slice 7） |
 | 資料準備（`src/petfood/catalog.py`） | 搜尋（品名和原料一起查、犬貓和種類篩選、品名符合的排前面）；商品頁三層：申報原文、自動整理（解析值、未標示、乾物比、疑點）、人工確認（核准值和原文對照）；版本紀錄 | SQL、Python | 頁面該說什麼都在這裡決定，可以直接測，不經過 HTTP。只讀 `product_public`（已遮個資）和核准後的表，從不讀 `review.suggestion`，所以還沒核准的建議不可能出現在頁面上。只顯示 ① 開放資料的欄位；②③ 只用於內部比對和評估 | 完成（slice 8） |
 | 本機網頁（`src/petfood/web.py`、`templates/`，`petfood serve`） | 在伺服器端把資料套進 HTML 模板；每頁有免責文字和開放資料顯名聲明 | FastAPI、Jinja2、uvicorn | 比 React 這類前端框架少一整套建置工具，原型改得快。每個請求開一個短連線，一個人用夠了，不用連線池 | 完成（slice 8） |
+| 原料群組（`src/petfood/ingredients.py`） | 14 群（魚類、蝦蟹貝類、雞、火雞、牛、豬、羊、鴨、鹿、馬、蛋、乳製品、穀物、大豆），一個正規表達式在 Python 和 PostgreSQL 都能用 | 正規表達式（lookahead／lookbehind） | 「不要魚」要能在 SQL 精確篩，也要能在 Python 重新檢查；陷阱照正式資料排除（牛磺酸 19,484 筆、馬鈴薯 7,181 筆） | 完成（slice 9） |
+| 自然語言搜尋（`src/petfood/nlsearch.py`，`/ask`、`petfood ask`） | LLM 把一句話轉成條件（只讀句子）→ SQL 套用每個精確條件並附「為什麼符合」→ 模糊需求用向量相似度排 → LLM 只根據檢索到的商品寫回答；引用要逐字在原文、不能有療效說法，沒過就不顯示；問句和回答存在 `search.nl_query` 當快取 | gpt-5.4-mini、pydantic、SQL | 否定（不要魚）和數值（磷 ≤ 1%）是向量搜尋的弱點（自然語言搜尋調查結論 1），交給 SQL 才能驗證；LLM 只負責理解句子和寫說明，不負責判斷符不符合 | 完成（slice 9） |
+| 向量（`src/petfood/embeddings.py`，`petfood embed`，migration 008） | 每個目前的商品一個向量（品名、種類、適用、原料前 300 字）；文字沒變就不重算；批次各自 commit，可中斷 | pgvector 1.0（自訂映像檔 `docker/db.Dockerfile`）、OpenAI text-embedding-3-small | 本機模型實測太慢、品質差；3-small 全部約 US$0.67。不建 HNSW：先篩再精確排，10 萬筆不需要近似索引 | 完成（slice 9）；目前只有 5 筆，全部要作者同意（D6） |
+| 自然語言搜尋 eval（`src/petfood/nlsearch_eval.py`，`petfood eval-search`） | 30 句標準問句（`evals/nl_search_gold.jsonl`，草稿，尚待最後確認）：逐欄位比對條件、每筆結果用 Python 重新檢查、回答過檢查的比例 | Python | 條件解析對了，結果就可以驗證；跟 slice 6、7 一樣用標準答案量 | 完成（slice 9） |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
 | 照片（`data/photos/`、`core.product_photo`） | base64 解碼後存成檔案，資料庫只記路徑、大小、sha256 | 檔案系統 | 全部估計 35～90 GB，放資料庫太重；sha256 可以驗證檔案沒壞、也找得到重複的照片 | 完成（slice 5） |

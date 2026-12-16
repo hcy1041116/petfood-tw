@@ -51,6 +51,11 @@
   h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
   .sev-error { color: var(--err); font-weight: 600; }
   .sev-warn { color: var(--warn); font-weight: 600; }
+  .answer { border: 1px solid var(--ok-line); background: var(--ok); border-radius: 8px; padding: .6rem .9rem; margin: 1rem 0; }
+  .conds { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+  .conds .pill { font-size: .85rem; padding: .1rem .6rem; background: var(--auto); border-color: var(--auto-line); }
+  .warn-box { border: 1px solid #f1c4c4; background: #fff4f4; border-radius: 6px; padding: .5rem .8rem; margin: .6rem 0; }
+  ul.ev { margin: .2rem 0 0; padding-left: 1.1rem; font-size: .85rem; color: var(--muted); }
   .pager { display: flex; gap: 1rem; margin: 1rem 0; align-items: center; }
   footer { border-top: 1px solid var(--line); background: var(--bg); margin-top: 2rem; font-size: .85rem; color: var(--muted); }
   footer p { margin: .4rem 0; }
@@ -59,6 +64,8 @@
 <body>
 <header><div class="wrap">
   <a class="home" href="/">寵物食品申報資料查詢</a>
+  <a href="/">關鍵字查詢</a>
+  <a href="/ask">用一句話找</a>
   <span class="tag">本機原型・資料日期 {{ data_date or "（尚未載入）" }}</span>
 </div></header>
 <main class="wrap">

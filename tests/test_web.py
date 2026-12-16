@@ -226,3 +226,61 @@ def test_individual_filer_name_change_is_not_shown(conn, client, tmp_path):
 
     assert "改了 申報者" in html
     assert PERSON not in html and "李大同" not in html
+
+
+# ── /ask: one sentence ───────────────────────────────────────────────────
+
+
+def ask_replies(fake_llm, parsed, answer):
+    return fake_llm(json.dumps(parsed, ensure_ascii=False), json.dumps(answer, ensure_ascii=False))
+
+
+def test_ask_shows_conditions_results_and_a_checked_answer(client, fake_llm):
+    ask_replies(
+        fake_llm,
+        {"species": "dog", "exclude_groups": ["fish"], "unsupported": ["價格：本站沒有價格資料"]},
+        {"summary": "符合的狗食有幾款。",
+         "picks": [{"food_id": "F2", "reason": "原料只有雞肉", "quote": "雞肉"}]},
+    )  # fmt: skip
+
+    html = client.get("/ask", params={"q": "狗 不要魚 便宜的"}).text
+
+    assert "適用：犬" in html and "原料不含：魚類" in html
+    assert "價格：本站沒有價格資料" in html
+    assert "原料只有雞肉" in html
+    assert "雞肉條" in html  # F2, a dog product
+    assert "鮭魚成貓乾糧" not in html  # a cat product
+    assert catalog.DISCLAIMER in html
+    assert PERSON not in html
+
+
+def test_ask_hides_an_answer_that_fails_the_checks(client, fake_llm):
+    ask_replies(
+        fake_llm,
+        {"species": "dog"},
+        {"summary": "可以改善腎臟。", "picks": []},
+    )
+
+    html = client.get("/ask", params={"q": "狗"}).text
+
+    assert "可以改善腎臟" not in html
+    assert "AI 的說明沒通過檢查" in html
+    assert "雞肉條" in html  # results stay
+
+
+def test_ask_without_llm_settings_fails_loudly(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    r = client.get("/ask", params={"q": "貓乾糧"})
+
+    assert r.status_code == 200
+    assert "沒辦法查詢" in r.text and "OPENAI_API_KEY" in r.text
+
+
+def test_ask_without_a_question_calls_nothing(client, fake_llm):
+    fake = fake_llm()
+
+    html = client.get("/ask").text
+
+    assert "我理解的條件" not in html
+    assert fake.calls == []

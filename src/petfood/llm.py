@@ -159,7 +159,8 @@ def tokens_used_today(now: datetime | None = None) -> int:
         if not line.strip():
             continue
         r = json.loads(line)
-        if r.get("utc_date") == day:
+        # embeddings are not in the free daily quota: they are paid, and counted apart
+        if r.get("utc_date") == day and r.get("kind", "chat") == "chat":
             total += (r.get("prompt_tokens") or 0) + (r.get("completion_tokens") or 0)
     return total
 
@@ -222,13 +223,54 @@ def _chat(messages: list[dict[str, str]], usage: dict | None = None) -> str:
     raise LLMError(f"已重試 {MAX_RETRIES} 次仍失敗：{_explain(last_error, model)}") from None
 
 
-def _log_usage(model: str, resp, seconds: float, attempts: int) -> dict:
+# Embeddings (natural-language search). Not in OpenAI's free daily tokens,
+# so every run that embeds products says what it will cost before it starts.
+DEFAULT_EMBED_MODEL = "text-embedding-3-small"
+EMBED_DIMENSIONS = 1536
+EMBED_USD_PER_MILLION = {"text-embedding-3-small": 0.02, "text-embedding-3-large": 0.13}
+
+
+def embed_model() -> str:
+    return os.getenv("OPENAI_EMBED_MODEL", "").strip() or DEFAULT_EMBED_MODEL
+
+
+def embed(texts: list[str], usage: dict | None = None) -> list[list[float]]:
+    """Vectors for texts, in order. Same retries and errors as chat; logged as kind=embedding."""
+    api_key, _ = get_settings()
+    model = embed_model()
+    client = _get_client(api_key)
+    start = time.perf_counter()
+    last_error: openai.APIError | None = None
+    for attempt in range(1 + MAX_RETRIES):
+        if attempt:
+            time.sleep(BACKOFF_SECONDS * 2 ** (attempt - 1))
+        _pace()
+        try:
+            resp = client.embeddings.create(model=model, input=texts)
+        except openai.APIError as e:
+            if not _is_retryable(e):
+                raise LLMError(_explain(e, model)) from None
+            last_error = e
+            continue
+        record = _log_usage(model, resp, time.perf_counter() - start, attempt + 1, "embedding")
+        if usage is not None:
+            usage["embed_tokens"] = usage.get("embed_tokens", 0) + (record["prompt_tokens"] or 0)
+            usage["embed_calls"] = usage.get("embed_calls", 0) + 1
+        vectors = [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
+        if len(vectors) != len(texts):
+            raise LLMError(f"送出 {len(texts)} 段文字，只拿回 {len(vectors)} 個向量")
+        return vectors
+    raise LLMError(f"已重試 {MAX_RETRIES} 次仍失敗：{_explain(last_error, model)}") from None
+
+
+def _log_usage(model: str, resp, seconds: float, attempts: int, kind: str = "chat") -> dict:
     """Some compatible services return no usage; that is logged as null."""
     u = getattr(resp, "usage", None)
     now = datetime.now(UTC)
     record = {
         "time": now.astimezone().isoformat(timespec="seconds"),
         "utc_date": now.date().isoformat(),
+        "kind": kind,
         "model": model,
         "prompt_tokens": getattr(u, "prompt_tokens", None),
         "completion_tokens": getattr(u, "completion_tokens", None),

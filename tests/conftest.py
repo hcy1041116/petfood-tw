@@ -11,7 +11,7 @@ from petfood.db import migrate
 TEST_DSN = os.environ.get(
     "PETFOOD_TEST_DSN", "postgresql://petfood:petfood@localhost:5434/petfood_test"
 )
-SCHEMAS = "raw, staging, core, meta, review, langgraph"
+SCHEMAS = "raw, staging, core, meta, review, langgraph, search"
 
 
 @pytest.fixture

@@ -12,12 +12,17 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from petfood import catalog, db
+from petfood import catalog, db, llm, nlsearch
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-def create_app(conninfo: str | None = None) -> FastAPI:
+EXAMPLES = ["貓乾糧 不要魚底", "標示磷低的貓罐頭", "幼貓 雞肉 無穀", "老狗 軟一點的零食"]
+
+
+def create_app(conninfo: str | None = None, embedder=None) -> FastAPI:
+    """`embedder` turns text into a vector for the fuzzy part of a question; None
+    means no embeddings, and the page says the fuzzy part was not used."""
     app = FastAPI(title="petfood-tw", docs_url=None, redoc_url=None, openapi_url=None)
 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
@@ -48,6 +53,18 @@ def create_app(conninfo: str | None = None) -> FastAPI:
             item_types=types,
             result=result,
         )
+
+    @app.get("/ask", response_class=HTMLResponse)
+    def ask_page(request: Request, q: str = ""):
+        result, error = None, None
+        if q.strip():
+            try:
+                with db.connect(conninfo) as conn:
+                    result = nlsearch.search(conn, q, embed=embedder)
+            except llm.LLMError as exc:  # loud: a missing key or budget shows on the page
+                error = str(exc)
+        return page(request, "ask.html", q=q, result=result, error=error,
+                    examples=EXAMPLES)  # fmt: skip
 
     @app.get("/food/{food_id}", response_class=HTMLResponse)
     def product_page(request: Request, food_id: str):

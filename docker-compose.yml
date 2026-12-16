@@ -32,7 +32,10 @@ x-airflow: &airflow
 
 services:
   db:
-    image: postgres:17
+    image: petfood-db:local
+    build:
+      context: .
+      dockerfile: docker/db.Dockerfile
     restart: unless-stopped
     environment:
       POSTGRES_USER: petfood

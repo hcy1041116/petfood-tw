@@ -9,10 +9,13 @@ from zoneinfo import ZoneInfo
 
 from petfood import (
     db,
+    embeddings,
     llm,
     llm_eval,
     load_list,
     load_open,
+    nlsearch,
+    nlsearch_eval,
     nutrition_eval,
     open_data,
     pipeline,
@@ -230,6 +233,7 @@ def _tokens(usage: dict) -> str:
     return (
         f"input {usage.get('prompt_tokens', 0):,}  output {usage.get('completion_tokens', 0):,}"
         f"  calls {usage.get('calls', 0)}  (today, UTC: {llm.tokens_used_today():,})"
+        + (f"; embedding {usage['embed_tokens']:,}" if usage.get("embed_tokens") else "")
     )
 
 
@@ -306,13 +310,86 @@ def eval_llm_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def eval_search_cmd(args: argparse.Namespace) -> int:
+    def show(row: dict) -> None:
+        mark = "ok " if row["parse_ok"] else "BAD"
+        extra = f"  wrong: {','.join(row['wrong_fields'])}" if row["wrong_fields"] else ""
+        print(f"{mark} {row['question']}  results {row['results']}{extra}", flush=True)
+
+    with db.connect() as conn:
+        rows, usage = nlsearch_eval.run(conn, args.limit, on_question=show)
+    print(nlsearch_eval.render(nlsearch_eval.summary(rows)))
+    print(f"rows: {nlsearch_eval.save(rows, Path(args.root))}")
+    print(f"tokens: {_tokens(usage)}")
+    return 0
+
+
+def embed_cmd(args: argparse.Namespace) -> int:
+    if (args.limit is None) == (not args.all):
+        print("error: give --limit N (start with 5) or --all", file=sys.stderr)
+        return 2
+    with db.connect() as conn:
+        db.migrate(conn)
+        items = embeddings.pending(conn, None if args.all else args.limit)
+        have, total = embeddings.coverage(conn)
+        print(f"model {llm.embed_model()}: {have:,}/{total:,} products have a vector; "
+              f"embedding {len(items):,} now")  # fmt: skip
+        if not items:
+            return 0
+        chars = sum(len(t) for _, _, t in items)
+        print(f"text: {chars:,} characters; cost is printed after the first batch", flush=True)
+        usage: dict = {}
+
+        missing = total - have
+
+        def show(done: int, n: int) -> None:
+            tokens = usage.get("embed_tokens", 0)
+            per = tokens / done
+            usd = embeddings.estimate_usd(round(per * missing))
+            cost = f"; all {missing:,} missing would cost about US${usd:.2f}" if usd else ""
+            print(f"  {done:,}/{n:,}  tokens {tokens:,} ({per:.1f}/product){cost}", flush=True)
+
+        embeddings.build(conn, items, usage=usage, on_batch=show)
+        have, total = embeddings.coverage(conn)
+    usd = embeddings.estimate_usd(usage.get("embed_tokens", 0))
+    print(f"done: {have:,}/{total:,} products have a vector")
+    print(f"embedding tokens {usage.get('embed_tokens', 0):,} in {usage.get('embed_calls', 0)} "
+          f"calls, about US${usd:.4f}")  # fmt: skip
+    return 0
+
+
+def ask_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        r = nlsearch.search(conn, args.question, embed=embeddings.embedder_or_none(conn))
+    print("條件：" + ("；".join(r["described"]) or "（沒有）"))
+    for u in r["conditions"].unsupported:
+        print(f"做不到：{u}")
+    print(f"符合 {r['total']:,} 筆")
+    for row in r["rows"][:10]:
+        print(f"  {row['food_id']}  {row['name']}")
+        for e in row["evidence"]:
+            print(f"      {e}")
+    if r["answer"]:
+        print(f"\nAI 整理：{r['answer'].summary}")
+        for p in r["answer"].picks:
+            print(f"  {p.food_id}：{p.reason}（原文：{p.quote}）")
+    elif r["answer_problems"]:
+        print("\nAI 的說明沒通過檢查：" + "；".join(r["answer_problems"]))
+    print(f"tokens: {_tokens(r['usage'])}")
+    return 0
+
+
 def serve_cmd(args: argparse.Namespace) -> int:
     import uvicorn
 
     from petfood import web
 
     print(f"open http://{args.host}:{args.port}  (Ctrl+C to stop)", flush=True)
-    uvicorn.run(web.create_app(), host=args.host, port=args.port, log_level="warning")
+    with db.connect() as conn:
+        embedder = embeddings.embedder_or_none(conn)
+    print("semantic ranking: " + ("on" if embedder else "off (no embeddings yet)"), flush=True)
+    app = web.create_app(embedder=embedder)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
 
@@ -397,6 +474,22 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, required=True, help="how many products; start with 5")
     p.add_argument("--root", default="data")
     p.set_defaults(func=eval_llm_cmd)
+
+    p = sub.add_parser("eval-search", help="score natural-language search on the gold questions")
+    p.add_argument("--limit", type=int, required=True, help="how many questions; start with 5")
+    p.add_argument("--root", default="data")
+    p.set_defaults(func=eval_search_cmd)
+
+    p = sub.add_parser(
+        "embed", help="embed products for the fuzzy part of a question (costs money)"
+    )
+    p.add_argument("--limit", type=int, help="how many products; start with 5")
+    p.add_argument("--all", action="store_true", help="every product still missing a vector")
+    p.set_defaults(func=embed_cmd)
+
+    p = sub.add_parser("ask", help="natural-language search in the terminal (calls the LLM)")
+    p.add_argument("question")
+    p.set_defaults(func=ask_cmd)
 
     p = sub.add_parser("serve", help="run the local product prototype (search and product pages)")
     p.add_argument("--host", default="127.0.0.1")

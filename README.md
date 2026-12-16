@@ -50,8 +50,14 @@ uv run petfood suggest --limit 5 --rule R2
 uv run petfood review
 uv run petfood review-summary
 
-# 本機網頁原型：搜尋、商品頁三層（申報原文／自動整理／人工確認），開 http://127.0.0.1:8000
+# 本機網頁原型：搜尋、商品頁三層（申報原文／自動整理／人工確認）、用一句話找，開 http://127.0.0.1:8000
 uv run petfood serve
+
+# 自然語言搜尋：一句話 → 條件 → 商品 → 附原文引用的說明（會呼叫 LLM）
+uv run petfood ask "貓乾糧 不要魚底"
+uv run petfood eval-search --limit 5
+# 模糊需求用的向量（付費，先跑 5 筆看費用；資料庫要用 docker/db.Dockerfile 的映像檔）
+uv run petfood embed --limit 5
 
 # 每日排程：起 Airflow（UI 在 http://127.0.0.1:8081），petfood_daily 每天 06:17 跑
 docker compose --profile airflow up -d --build

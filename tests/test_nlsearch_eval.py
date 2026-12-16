@@ -1,0 +1,103 @@
+"""Scoring for natural-language search: parse fields, result re-checks, and a full
+run with a fake model."""
+
+import json
+
+import pytest
+
+from petfood import nlsearch, nlsearch_eval
+from petfood.nlsearch import Conditions
+from tests.test_nlsearch import PRODUCTS
+from tests.test_rules import setup
+
+
+def test_the_gold_file_loads_and_every_expected_answer_is_a_valid_condition():
+    gold = nlsearch_eval.load_gold()
+
+    assert len(gold) == 30
+    for g in gold:
+        e = {k: v for k, v in g["expected"].items() if not k.startswith("has_")}
+        Conditions.model_validate(e)  # raises on a typo such as "fishh"
+
+
+def test_exact_parse_scores_every_field_right():
+    c = Conditions(species="cat", item_types=["乾飼糧"], exclude_groups=["fish"])
+
+    got = nlsearch_eval.score_parse(c, {"species": "cat", "item_types": ["乾飼糧"],
+                                        "exclude_groups": ["fish"]})  # fmt: skip
+
+    assert all(got.values())
+
+
+def test_an_added_condition_is_wrong():
+    c = Conditions(
+        species="cat", item_types=["乾飼糧"], sort={"nutrient": "fat", "direction": "asc"}
+    )
+
+    got = nlsearch_eval.score_parse(c, {"species": "cat", "item_types": ["乾飼糧"]})
+
+    assert [f for f, ok in got.items() if not ok] == ["sort"]
+
+
+def test_free_terms_are_checked_only_when_listed():
+    c = Conditions(include_terms=["皇家", "成貓"])
+
+    assert nlsearch_eval.score_parse(c, {"include_terms": ["皇家"]})["include_terms"] is True
+    assert "include_terms" not in nlsearch_eval.score_parse(c, {})
+    assert nlsearch_eval.score_parse(c, {"include_terms": ["渴望"]})["include_terms"] is False
+
+
+def test_unsupported_and_semantic_are_scored_as_present_or_not():
+    c = Conditions(species="cat", unsupported=["腎貓：請問獸醫"], semantic="挑嘴")
+
+    got = nlsearch_eval.score_parse(c, {"species": "cat", "has_unsupported": True})
+
+    assert got["has_unsupported"] is True and got["has_semantic"] is False
+
+
+def test_unknown_gold_field_stops_the_run(tmp_path):
+    bad = tmp_path / "gold.jsonl"
+    bad.write_text(json.dumps({"question": "x", "expected": {"specis": "cat"}}) + "\n")
+
+    with pytest.raises(ValueError, match="specis"):
+        nlsearch_eval.load_gold(bad)
+
+
+def test_violations_catch_a_wrong_result(conn, tmp_path):
+    setup(conn, tmp_path, PRODUCTS)
+    c = Conditions(species="cat", exclude_groups=["fish"],
+                   nutrients=[{"nutrient": "phosphorus", "op": "<=", "value": 1}])  # fmt: skip
+    f1 = conn.execute(
+        "SELECT food_id, name, item_type, suitable_for, ingredients FROM core.product_public"
+        " WHERE food_id = 'F1'"
+    ).fetchone()
+    row = dict(zip(("food_id", "name", "item_type", "suitable_for", "ingredients"), f1))
+
+    assert nlsearch_eval.violations(conn, c, row) == ["exclude:fish", "nutrient:phosphorus"]
+
+
+def test_run_with_a_fake_model(conn, tmp_path, monkeypatch):
+    setup(conn, tmp_path, PRODUCTS)
+    gold = [
+        {"question": "貓乾糧 不要魚底",
+         "expected": {"species": "cat", "item_types": ["乾飼糧"], "exclude_groups": ["fish"]}},
+        {"question": "狗罐頭", "expected": {"species": "dog", "item_types": ["罐頭"]}},
+    ]  # fmt: skip
+    monkeypatch.setattr(nlsearch_eval, "load_gold", lambda: gold)
+    parsed = iter([
+        Conditions(species="cat", item_types=["乾飼糧"], exclude_groups=["fish"]),
+        Conditions(species="dog"),  # forgot 罐頭
+    ])  # fmt: skip
+
+    def answer(q, rows, usage):
+        return nlsearch.Answer(summary="兩款", picks=[{"food_id": "F2", "reason": "雞肉",
+                                                       "quote": "雞肉"}])  # fmt: skip
+
+    rows, _ = nlsearch_eval.run(conn, 2, parse=lambda q, u: next(parsed), answer=answer)
+    s = nlsearch_eval.summary(rows)
+
+    assert s["parse_exact"] == 1
+    assert s["wrong_by_field"] == {"item_types": 1}
+    assert s["violations"] == 0 and s["results_checked"] == 3  # F2, F3; then F6
+    assert (s["answers"], s["answers_grounded"]) == (2, 1)  # F2 is not a dog product
+    assert "條件解析完全正確：1/2" in nlsearch_eval.render(s)
