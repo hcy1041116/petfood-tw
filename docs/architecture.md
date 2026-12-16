@@ -18,7 +18,11 @@ flowchart LR
     ENR[("core.product_enriched<br/>① 接 ② ✅")]
     NUT[("core.nutrient_value<br/>product_nutrient ✅")]
     REV[("review.issue<br/>待審清單 ✅")]
+    SUG[("review.suggestion<br/>review.decision<br/>建議和決定 ✅")]
+    CUR[("core.nutrient_curated<br/>核准後寫回的值 ✅")]
+    LG[("langgraph schema<br/>暫停中的流程 ✅")]
   end
+  API[["OpenAI gpt-5.4-mini<br/>每天最多 200 萬 token ✅"]]
   PH[["data/photos/<br/>包裝照片 ✅"]]
   SNAP[["data/raw/open/日期/<br/>快照檔案 ✅"]]
   RPT[["data/reports/<br/>快照報告 ✅"]]
@@ -40,8 +44,13 @@ flowchart LR
   PROD -->|"petfood parse-nutrition ✅<br/>營養成分文字 → 數值"| NUT
   NUT -->|"petfood check-rules ✅<br/>R1～R6"| REV
   ENR --> REV
-  REV -->|LLM 建議值| REV
-  REV -->|人核准後寫回| PROD
+  REV -->|"petfood suggest --limit N ✅<br/>LangGraph：propose → 檢查"| SUG
+  API -.->|"只讀原文、逐字引用"| SUG
+  SUG -.->|"interrupt 暫停"| LG
+  SUG -->|"petfood review ✅<br/>人核准 → write_back"| CUR
+  CUR -->|"product_nutrient 優先用核准值"| NUT
+  NUT -.->|"重跑規則：問題自動解決"| REV
+  DET -->|"petfood eval-llm ✅<br/>表格當標準答案"| RPT
   AF{{"Airflow petfood_daily ✅<br/>每天 06:17"}} -.-> O
   AF -.-> L
 ```
@@ -70,7 +79,12 @@ flowchart LR
 | 營養成分解析（`src/petfood/nutrition.py`、`nutrition_store.py`） | 把自由文字拆成營養素、數值、單位、上下限、基準（每 100 公克或每份），換算成每 100 公克；每個商品版本只解析一次，解析器改版就全部重來 | Python 正則表達式 | 寫法沒有統一格式但有規律；規則式結果可重現、跑 10 萬筆只要 18 秒。用 ③ 的表格當標準答案，1,866 個數值全對 | 完成（slice 6） |
 | 解析器評估（`nutrition_eval.py`，`petfood eval-nutrition`） | 拿 ③ 拆好的表格跟解析器從 ① 文字抽出的值比對，分 match、wrong、missed | Python | 第一次量只有 83.1%，抓出三個單元測試沒想到的 bug | 完成（slice 6） |
 | 規則和待審清單（`src/petfood/rules.py`、`review.issue`） | R1～R6 找問題，同一個商品、規則、欄位一列；每天重跑時更新、修好的自動標成已解決、再出現就重新打開 | Python、PostgreSQL upsert | 規則只判斷、不修改；用 upsert 同步，所以重跑不會重複，也看得到每個問題第一次和最後一次出現的時間 | 完成（slice 6） |
-| LLM 補值 | 對規則抓到的問題提出建議值和理由 | LangGraph | 寫回前要停下來等人核准，LangGraph 的 interrupt 就是做這件事 | 規劃中 |
+| LLM 呼叫（`src/petfood/llm.py`） | 唯一的 LLM 入口：重試、中文錯誤、OpenAI 相容的 base URL、呼叫間隔、每日 token 上限，用量記在 `data/logs/llm_usage.jsonl` | openai SDK、pydantic | 所有呼叫走同一個地方，成本和錯誤處理只寫一次。每天到 200 萬 token 就停，因為超過免費額度的那一筆會全額計費（ADR 0003） | 完成（slice 7） |
+| 建議和檢查（`src/petfood/suggest.py`） | 模型讀原文給 extract／no_value／unreliable，附逐字引用；換算用解析器的程式。檢查：引用在原文裡、數字在引用裡、問題消失且沒有新問題、不可信只能標相關的營養素 | pydantic、`rules.check_nutrients` | 模型只讀不算，算的部分用已經 eval 過的程式；驗證跟每日規則是同一份程式，標準一致 | 完成（slice 7） |
+| 審核流程（`src/petfood/review_flow.py`） | propose → interrupt 等人 → write_back；一個建議一個 thread，checkpoint 存在 `langgraph` schema；決定先存再恢復，當掉後下次接著走完 | LangGraph、langgraph-checkpoint-postgres | interrupt 正好是「寫回前停下來等人」；checkpoint 跟資料放同一個 PostgreSQL，不用多一個服務。決定存在自己的表，LangGraph 只管暫停和恢復 | 完成（slice 7） |
+| 建議、決定、寫回的表（migration 006） | `review.suggestion`（ai_output 和 final_output 都留）、只新增不修改的 `review.decision`、`core.nutrient_curated`；`core.product_nutrient` 改成核准值優先 | PostgreSQL、CHECK 限制 | 原始資料和解析結果都不改，核准值綁商品版本，出新版本就自動失效；「退回要理由」也由資料庫擋 | 完成（slice 7） |
+| 終端機審核（`src/petfood/review.py`，`petfood review`） | 逐筆看原文、建議、檢查結果，核准／修改（在編輯器改 JSON，改完再檢查）／退回（要理由）／跳過；開始前用當下的檢查重新檢查待審建議 | Python | MVP 先求能用；決定存在 PostgreSQL，跟資料在同一個交易裡 | 完成（slice 7） |
+| LLM 評估（`src/petfood/llm_eval.py`，`petfood eval-llm`） | 用申報網表格當標準答案，分三類量：讀到數值、空白格不亂填、沒列的不亂填，加上上下限 | `numeric_match` | 跟解析器同一份標準答案；空標準答案量「該拒答時拒答」 | 完成（slice 7） |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
 | 照片（`data/photos/`、`core.product_photo`） | base64 解碼後存成檔案，資料庫只記路徑、大小、sha256 | 檔案系統 | 全部估計 35～90 GB，放資料庫太重；sha256 可以驗證檔案沒壞、也找得到重複的照片 | 完成（slice 5） |
