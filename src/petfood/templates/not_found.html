@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}找不到 {{ food_id }}{% endblock %}
+{% block content %}
+<h1>找不到食品編號 {{ food_id }}</h1>
+<p>這個編號不在最新一份開放資料裡：可能打錯，或已經從申報資料下架。<a href="/">回到查詢</a></p>
+{% endblock %}

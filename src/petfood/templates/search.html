@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="search" method="get" action="/">
+  <input type="search" name="q" value="{{ q }}" placeholder="品名或原料，例如：鮭魚、雞肉、皇家" aria-label="關鍵字">
+  <select name="species" aria-label="適用寵物">
+    <option value="">犬貓都列</option>
+    {% for key, label in species_label.items() %}
+    <option value="{{ key }}" {% if species == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select name="item_type" aria-label="食品種類">
+    <option value="">全部種類</option>
+    {% for t in item_types %}
+    <option value="{{ t }}" {% if item_type == t %}selected{% endif %}>{{ t }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit">查詢</button>
+</form>
+<p class="muted">關鍵字同時查品名和原料（申報網只能查品名）。品名符合的排在前面。適用寵物依申報的「適用寵物」文字判斷。</p>
+
+<p><strong>{{ "{:,}".format(result.total) }}</strong> 筆{% if result.total %}，第 {{ result.page }} / {{ "{:,}".format(result.pages) }} 頁{% endif %}</p>
+
+{% if result.rows %}
+<table>
+  <thead><tr><th>品名</th><th>種類</th><th>適用寵物</th><th>狀態</th></tr></thead>
+  <tbody>
+  {% for r in result.rows %}
+  <tr>
+    <td><a href="/food/{{ r.food_id }}">{{ r.name or "（品名空白）" }}</a>
+      <div class="muted">{{ r.food_id }}{% if q and not r.in_name %}・原料符合{% endif %}</div></td>
+    <td>{{ r.item_type or "" }}</td>
+    <td>{{ r.suitable_for or "" }}</td>
+    <td>
+      {% if r.issues %}<span class="pill issue">疑點 {{ r.issues }}</span>{% endif %}
+      {% if r.confirmed %}<span class="pill ok">有人工確認</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>沒有符合的商品。</p>
+{% endif %}
+
+{% if result.pages > 1 %}
+<nav class="pager">
+  {% set base = "/?q=" ~ (q|urlencode) ~ "&species=" ~ species ~ "&item_type=" ~ (item_type|urlencode) %}
+  {% if result.page > 1 %}<a href="{{ base }}&page={{ result.page - 1 }}">← 上一頁</a>{% endif %}
+  {% if result.page < result.pages %}<a href="{{ base }}&page={{ result.page + 1 }}">下一頁 →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

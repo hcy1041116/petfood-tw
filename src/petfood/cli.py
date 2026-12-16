@@ -306,6 +306,16 @@ def eval_llm_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def serve_cmd(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from petfood import web
+
+    print(f"open http://{args.host}:{args.port}  (Ctrl+C to stop)", flush=True)
+    uvicorn.run(web.create_app(), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="petfood")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -387,6 +397,11 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, required=True, help="how many products; start with 5")
     p.add_argument("--root", default="data")
     p.set_defaults(func=eval_llm_cmd)
+
+    p = sub.add_parser("serve", help="run the local product prototype (search and product pages)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=serve_cmd)
 
     args = parser.parse_args(argv)
     try:

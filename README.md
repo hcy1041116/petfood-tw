@@ -45,6 +45,14 @@ uv run petfood parse-nutrition
 uv run petfood eval-nutrition
 uv run petfood check-rules
 
+# LLM 對 R2/R3 提出建議（會花錢，先跑 5 筆）、人在終端機審核，核准才寫回
+uv run petfood suggest --limit 5 --rule R2
+uv run petfood review
+uv run petfood review-summary
+
+# 本機網頁原型：搜尋、商品頁三層（申報原文／自動整理／人工確認），開 http://127.0.0.1:8000
+uv run petfood serve
+
 # 每日排程：起 Airflow（UI 在 http://127.0.0.1:8081），petfood_daily 每天 06:17 跑
 docker compose --profile airflow up -d --build
 

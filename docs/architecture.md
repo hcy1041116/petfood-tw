@@ -1,6 +1,6 @@
 # 架構地圖
 
-資料從三個來源進來，原樣存一份，整理成商品表，再經過規則檢查、LLM 建議和人核准。每完成一個 slice 就更新這一頁。
+資料從三個來源進來，原樣存一份，整理成商品表，再經過規則檢查、LLM 建議和人核准，最後在本機網頁上給人查。每完成一個 slice 就更新這一頁。
 
 ```mermaid
 flowchart LR
@@ -51,6 +51,11 @@ flowchart LR
   CUR -->|"product_nutrient 優先用核准值"| NUT
   NUT -.->|"重跑規則：問題自動解決"| REV
   DET -->|"petfood eval-llm ✅<br/>表格當標準答案"| RPT
+  WEB[["本機網頁 petfood serve ✅<br/>搜尋、商品頁三層"]]
+  VIEW -->|"申報原文（遮個資）"| WEB
+  NUT -->|"自動整理、乾物比"| WEB
+  REV -->|"疑點（R1～R5）"| WEB
+  CUR -->|"人工確認"| WEB
   AF{{"Airflow petfood_daily ✅<br/>每天 06:17"}} -.-> O
   AF -.-> L
 ```
@@ -85,6 +90,8 @@ flowchart LR
 | 建議、決定、寫回的表（migration 006） | `review.suggestion`（ai_output 和 final_output 都留）、只新增不修改的 `review.decision`、`core.nutrient_curated`；`core.product_nutrient` 改成核准值優先 | PostgreSQL、CHECK 限制 | 原始資料和解析結果都不改，核准值綁商品版本，出新版本就自動失效；「退回要理由」也由資料庫擋 | 完成（slice 7） |
 | 終端機審核（`src/petfood/review.py`，`petfood review`） | 逐筆看原文、建議、檢查結果，核准／修改（在編輯器改 JSON，改完再檢查）／退回（要理由）／跳過；開始前用當下的檢查重新檢查待審建議 | Python | MVP 先求能用；決定存在 PostgreSQL，跟資料在同一個交易裡 | 完成（slice 7） |
 | LLM 評估（`src/petfood/llm_eval.py`，`petfood eval-llm`） | 用申報網表格當標準答案，分三類量：讀到數值、空白格不亂填、沒列的不亂填，加上上下限 | `numeric_match` | 跟解析器同一份標準答案；空標準答案量「該拒答時拒答」 | 完成（slice 7） |
+| 資料準備（`src/petfood/catalog.py`） | 搜尋（品名和原料一起查、犬貓和種類篩選、品名符合的排前面）；商品頁三層：申報原文、自動整理（解析值、未標示、乾物比、疑點）、人工確認（核准值和原文對照）；版本紀錄 | SQL、Python | 頁面該說什麼都在這裡決定，可以直接測，不經過 HTTP。只讀 `product_public`（已遮個資）和核准後的表，從不讀 `review.suggestion`，所以還沒核准的建議不可能出現在頁面上。只顯示 ① 開放資料的欄位；②③ 只用於內部比對和評估 | 完成（slice 8） |
+| 本機網頁（`src/petfood/web.py`、`templates/`，`petfood serve`） | 在伺服器端把資料套進 HTML 模板；每頁有免責文字和開放資料顯名聲明 | FastAPI、Jinja2、uvicorn | 比 React 這類前端框架少一整套建置工具，原型改得快。每個請求開一個短連線，一個人用夠了，不用連線池 | 完成（slice 8） |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
 | 照片（`data/photos/`、`core.product_photo`） | base64 解碼後存成檔案，資料庫只記路徑、大小、sha256 | 檔案系統 | 全部估計 35～90 GB，放資料庫太重；sha256 可以驗證檔案沒壞、也找得到重複的照片 | 完成（slice 5） |
