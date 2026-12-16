@@ -54,7 +54,7 @@ flowchart LR
   WEB[["本機網頁 petfood serve ✅<br/>搜尋、商品頁三層、用一句話找"]]
   NLQ[("search.nl_query<br/>問句 → 條件、回答（快取）✅")]
   EMB[("search.product_embedding<br/>pgvector halfvec(1536) ✅")]
-  EAPI[["OpenAI text-embedding-3-small<br/>付費，目前 5 筆 ✅"]]
+  EAPI[["OpenAI text-embedding-3-small<br/>104,745 筆，約 US$0.32 ✅"]]
   VIEW -->|"petfood embed --limit N"| EMB
   EAPI -.-> EMB
   WEB -->|"/ask：LLM 轉條件 → SQL 篩 → 相似度排 → LLM 附引用回答"| NLQ
@@ -102,7 +102,7 @@ flowchart LR
 | 本機網頁（`src/petfood/web.py`、`templates/`，`petfood serve`） | 在伺服器端把資料套進 HTML 模板；每頁有免責文字和開放資料顯名聲明 | FastAPI、Jinja2、uvicorn | 比 React 這類前端框架少一整套建置工具，原型改得快。每個請求開一個短連線，一個人用夠了，不用連線池 | 完成（slice 8） |
 | 原料群組（`src/petfood/ingredients.py`） | 14 群（魚類、蝦蟹貝類、雞、火雞、牛、豬、羊、鴨、鹿、馬、蛋、乳製品、穀物、大豆），一個正規表達式在 Python 和 PostgreSQL 都能用 | 正規表達式（lookahead／lookbehind） | 「不要魚」要能在 SQL 精確篩，也要能在 Python 重新檢查；陷阱照正式資料排除（牛磺酸 19,484 筆、馬鈴薯 7,181 筆） | 完成（slice 9） |
 | 自然語言搜尋（`src/petfood/nlsearch.py`，`/ask`、`petfood ask`） | LLM 把一句話轉成條件（只讀句子）→ SQL 套用每個精確條件並附「為什麼符合」→ 模糊需求用向量相似度排 → LLM 只根據檢索到的商品寫回答；引用要逐字在原文、不能有療效說法，沒過就不顯示；問句和回答存在 `search.nl_query` 當快取 | gpt-5.4-mini、pydantic、SQL | 否定（不要魚）和數值（磷 ≤ 1%）是向量搜尋的弱點（自然語言搜尋調查結論 1），交給 SQL 才能驗證；LLM 只負責理解句子和寫說明，不負責判斷符不符合 | 完成（slice 9） |
-| 向量（`src/petfood/embeddings.py`，`petfood embed`，migration 008） | 每個目前的商品一個向量（品名、種類、適用、原料前 300 字）；文字沒變就不重算；批次各自 commit，可中斷 | pgvector 1.0（自訂映像檔 `docker/db.Dockerfile`）、OpenAI text-embedding-3-small | 本機模型實測太慢、品質差；3-small 全部約 US$0.67。不建 HNSW：先篩再精確排，10 萬筆不需要近似索引 | 完成（slice 9）；目前只有 5 筆，全部要作者同意（D6） |
+| 向量（`src/petfood/embeddings.py`，`petfood embed`，migration 008） | 每個目前的商品一個向量（品名、種類、適用、原料前 300 字）；文字沒變就不重算；批次各自 commit，可中斷 | pgvector 1.0（自訂映像檔 `docker/db.Dockerfile`）、OpenAI text-embedding-3-small | 本機模型實測太慢、品質差；3-small 全部約 US$0.67。不建 HNSW：先篩再精確排，10 萬筆不需要近似索引 | 完成（slice 9）；2026-12-17 全部 104,745 筆，1,595 萬 token、約 US$0.32，表 436 MB |
 | 自然語言搜尋 eval（`src/petfood/nlsearch_eval.py`，`petfood eval-search`） | 30 句標準問句（`evals/nl_search_gold.jsonl`，草稿，尚待最後確認）：逐欄位比對條件、每筆結果用 Python 重新檢查、回答過檢查的比例 | Python | 條件解析對了，結果就可以驗證；跟 slice 6、7 一樣用標準答案量 | 完成（slice 9） |
 | 每日排程（`dags/petfood_daily.py`、`src/petfood/pipeline.py`） | 每天 06:17 依序跑 ① 抓取、載入，② 抓取（平日增量、週日完整）、載入，產生對照報告；失敗重試 2 次 | Airflow 3.2.1、LocalExecutor、Docker Compose | task 只呼叫 `pipeline.py` 的函式，每一步都可以重跑；打申報網的 task 放在只有 1 個名額的 pool，不會同時發兩個請求 | 完成（slice 4） |
 | Airflow 映像檔（`docker/airflow.Dockerfile`） | 官方映像檔加上 `petfood` 套件和 psycopg 3 | Docker | task 直接 import 專案程式；用 `--no-deps` 保留 Airflow 自己鎖定的套件版本 | 完成（slice 4） |
