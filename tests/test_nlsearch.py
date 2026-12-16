@@ -228,3 +228,32 @@ def test_a_quote_cannot_span_two_fields(db, fake_llm):
     fake_llm(reply(PARSED), reply(across))
 
     assert nlsearch.search(db, "貓乾糧 不要魚底")["answer"] is None
+
+
+def test_a_product_name_with_a_health_word_is_not_our_claim(conn, tmp_path, fake_llm):
+    # live 2026-12-17: an answer naming "皇家處方…" was refused for 處方
+    setup(conn, tmp_path, [product("P1", fname="皇家處方腎臟貓糧", fitem="乾飼糧", fusage1="貓")])
+    named = {"summary": "皇家處方腎臟貓糧符合條件。",
+             "picks": [{"food_id": "P1", "reason": "品名是皇家處方腎臟貓糧", "quote": "雞肉"}]}  # fmt: skip
+    fake_llm(reply({"species": "cat"}), reply(named))
+
+    assert nlsearch.search(conn, "皇家的貓乾糧")["answer_problems"] == []
+
+
+def test_our_own_health_word_is_still_refused_next_to_a_name(conn, tmp_path, fake_llm):
+    setup(conn, tmp_path, [product("P1", fname="皇家處方腎臟貓糧", fitem="乾飼糧", fusage1="貓")])
+    claim = {"summary": "皇家處方腎臟貓糧可以改善腎臟。", "picks": []}
+    fake_llm(reply({"species": "cat"}), reply(claim))
+
+    assert nlsearch.search(conn, "皇家的貓乾糧")["answer"] is None
+
+
+def test_a_malformed_answer_keeps_the_results(db, fake_llm):
+    # live 2026-12-17: the model left out "summary" twice and the whole run failed
+    fake_llm(reply(PARSED), reply({"picks": []}), reply({"picks": []}))
+
+    got = nlsearch.search(db, "貓乾糧 不要魚底")
+
+    assert got["answer"] is None
+    assert "說明的格式不對" in got["answer_problems"][0]
+    assert sorted(ids(got)) == ["F2", "F3"]

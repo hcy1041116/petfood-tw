@@ -80,18 +80,18 @@ NUTRIENT_LIST = "、".join(f"{k}={catalog.NUTRIENT_LABEL[k]}" for k in nutrition
 PARSE_SYSTEM = f"""你把飼主的一句話轉成寵物食品的查詢條件。只根據這句話，不要加使用者沒說的條件。
 
 - species：只說「狗、犬、汪」填 dog，「貓、喵」填 cat；沒說就 null。
-- item_types：乾糧=乾飼糧，罐頭／主食罐／餐包=罐頭，零食=零食，保健品／營養品=補助食品，潔牙=潔牙骨，生食／凍乾生肉=生鮮、冷凍，半乾=半溼性飼糧(水分含量20-35％)。沒說就空陣列。
+- item_types：乾糧、飼料、貓糧、狗糧=乾飼糧，罐頭／主食罐／餐包=罐頭，零食=零食，保健品／營養品=補助食品，潔牙=潔牙骨，生食／凍乾生肉=生鮮、冷凍，半乾=半溼性飼糧(水分含量20-35％)。沒說就空陣列。
 - stage：幼貓幼犬=young，老貓老犬高齡=senior。
-- 原料群組（include_groups／exclude_groups）只能用：{GROUP_LIST}。「不要魚」「不要魚底」「對魚過敏」都是 exclude_groups 填 fish；「無穀」是 exclude_groups 填 grain；「雞肉口味」是 include_groups 填 chicken。群組裡沒有的原料放 include_terms／exclude_terms，用原文的詞。品牌名放 include_terms。
+- 原料群組（include_groups／exclude_groups）只能用：{GROUP_LIST}。「不要魚」「不要魚底」「對魚過敏」都是 exclude_groups 填 fish；「無穀」是 exclude_groups 填 grain；「雞肉口味」「鮭魚口味」這類「X口味」是 include_groups 填 X 所屬的群組（chicken、fish），不要把「口味」放進 include_terms。群組裡沒有的原料放 include_terms／exclude_terms，用原文的詞。品牌名放 include_terms。
 - nutrients：只有使用者說了數字才填，例如「磷低於 1%」填 phosphorus <= 1。營養素只能用：{NUTRIENT_LIST}。說「乾物比」basis 填 dry_matter。
-- sort：說「低磷」「高蛋白」但沒給數字，用 sort（asc=由低到高），不要自己編門檻。
-- 疾病、療效、價格、口碑、哪個最好：本站做不到，寫進 unsupported（例如「腎貓：本站不判斷是否適合疾病，請問獸醫；可以改用磷由低到高排序」），不要自動轉成營養條件。
+- sort：「低X」「高X」（例如低磷、低脂、低鈉、高蛋白）但沒給數字，一律用 sort（低=asc，高=desc），不要自己編門檻，也不要省略。
+- 疾病、療效、價格、口碑、哪個最好、不是寵物食品的東西（例如貓砂）：本站做不到，句子裡提到的寵物還是照填 species；寫進 unsupported（例如「腎貓：本站不判斷是否適合疾病，請問獸醫；可以改用磷由低到高排序」），不要自動轉成營養條件。
 - semantic：上面都表達不了的需求（例如「挑嘴」「軟一點」「小顆粒」），用原句的詞；沒有就空字串。"""
 
 
 ANSWER_SYSTEM = """你根據「檢索到的商品」回答飼主的問題。規則：
 - 只能用列出的商品和它們的申報原文，不用常識補充，不推測實際含量。
-- picks 最多 5 個，food_id 必須是列出的商品；quote 是那個商品申報原文裡逐字出現的一小段（品名、種類、適用、原料或營養成分），用來說明為什麼挑它。quote 只抄單一欄位裡連續的原文，不要把兩個欄位接在一起，也不要包含「原料:」「品名:」這類欄位名稱。
+- picks 最多 5 個，food_id 必須是列出的商品；quote 是那個商品申報原文裡逐字出現的一小段（品名、種類、適用、原料或營養成分），用來說明為什麼挑它。quote 只抄單一欄位裡連續的原文，一字不差：不能跳過中間的字、不能改單位或數字，不要把兩個欄位接在一起，也不要包含「原料:」「品名:」這類欄位名稱。
 - 不寫療效或疾病：不能出現治療、預防、改善、適合腎貓這類說法。營養數字要寫「標示」，例如「標示磷 0.8%」。
 - 「以上」「以下」是保證值，不是實際含量；沒標示的營養素不能說含量低。
 - summary 兩三句，說明條件和結果，不要推銷。"""
@@ -289,8 +289,12 @@ FIELD_PREFIX_RE = re.compile(r"^\s*(品名|原料|營養成分|種類|適用)\s*
 def check_answer(a: Answer, rows: list[dict]) -> list[str]:
     """Reasons to refuse the answer; empty when it is grounded in the results."""
     by_id = {r["food_id"]: r for r in rows[:ANSWER_TOP]}
+    # product names are the filing's words (處方 is in 920 names): only our own words count
+    names = sorted((r["name"] for r in by_id.values() if r["name"]), key=len, reverse=True)
     problems = []
     for text in [a.summary] + [p.reason for p in a.picks]:
+        for name in names:
+            text = text.replace(name, "")
         if m := CLAIM_RE.search(text):
             problems.append(f"出現療效或疾病說法「{m.group(0)}」")
     for p in a.picks:
@@ -350,8 +354,13 @@ def search(
         if cached and cached[2] == ids and cached[1] is not None:
             result_answer = Answer.model_validate(cached[1])
         else:
-            result_answer = answer(question, found["rows"], usage)
-        problems = check_answer(result_answer, found["rows"])
+            try:
+                result_answer = answer(question, found["rows"], usage)
+            except llm.LLMFormatError as exc:
+                # the results come from SQL and stand on their own; only the text is lost
+                problems = [f"說明的格式不對：{exc}"]
+        if result_answer is not None:
+            problems = check_answer(result_answer, found["rows"])
 
     conn.execute(
         """

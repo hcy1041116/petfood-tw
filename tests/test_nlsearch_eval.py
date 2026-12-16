@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from petfood import nlsearch, nlsearch_eval
+from petfood import llm, nlsearch, nlsearch_eval
 from petfood.nlsearch import Conditions
 from tests.test_nlsearch import PRODUCTS
 from tests.test_rules import setup
@@ -101,3 +101,36 @@ def test_run_with_a_fake_model(conn, tmp_path, monkeypatch):
     assert s["violations"] == 0 and s["results_checked"] == 3  # F2, F3; then F6
     assert (s["answers"], s["answers_grounded"]) == (2, 1)  # F2 is not a dog product
     assert "條件解析完全正確：1/2" in nlsearch_eval.render(s)
+
+
+def test_a_malformed_answer_is_one_wrong_answer(conn, tmp_path, monkeypatch):
+    setup(conn, tmp_path, PRODUCTS)
+    gold = [{"question": "貓", "expected": {"species": "cat"}}] * 2
+    monkeypatch.setattr(nlsearch_eval, "load_gold", lambda: gold)
+    replies = iter(
+        [llm.LLMFormatError("summary：Field required"), nlsearch.Answer(summary="好", picks=[])]
+    )
+
+    def answer(q, rows, usage):
+        r = next(replies)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    rows, _ = nlsearch_eval.run(
+        conn, 2, parse=lambda q, u: Conditions(species="cat"), answer=answer
+    )
+
+    assert [r["answer_ok"] for r in rows] == [False, True]
+    assert "格式錯" in rows[0]["answer_problems"]
+
+
+def test_a_config_error_still_stops_the_run(conn, tmp_path, monkeypatch):
+    setup(conn, tmp_path, PRODUCTS)
+    monkeypatch.setattr(nlsearch_eval, "load_gold", lambda: [{"question": "貓", "expected": {}}])
+
+    def answer(q, rows, usage):
+        raise llm.LLMConfigError("缺少設定：OPENAI_API_KEY")
+
+    with pytest.raises(llm.LLMConfigError):
+        nlsearch_eval.run(conn, 1, parse=lambda q, u: Conditions(species="cat"), answer=answer)

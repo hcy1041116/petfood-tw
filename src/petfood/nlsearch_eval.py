@@ -27,7 +27,7 @@ from pathlib import Path
 
 import psycopg
 
-from petfood import catalog, ingredients, nlsearch
+from petfood import catalog, ingredients, llm, nlsearch
 from petfood.nlsearch import Conditions
 
 GOLD_PATH = Path(__file__).resolve().parents[2] / "evals" / "nl_search_gold.jsonl"
@@ -151,9 +151,11 @@ def run(
         bad = {r["food_id"]: v for r in found["rows"] if (v := violations(conn, c, r))}
         problems = None
         if found["rows"]:
-            problems = nlsearch.check_answer(
-                answer(g["question"], found["rows"], usage), found["rows"]
-            )
+            try:
+                a = answer(g["question"], found["rows"], usage)
+                problems = nlsearch.check_answer(a, found["rows"])
+            except llm.LLMFormatError as exc:  # one bad reply is one wrong answer, not a dead run
+                problems = [f"格式錯：{exc}"]
         row = {
             "question": g["question"],
             "parse_ok": all(fields.values()),
