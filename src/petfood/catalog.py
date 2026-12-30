@@ -6,8 +6,9 @@
 
 Only source ① is shown; the registry's ② ③ fields (status, makers, photos) are used
 in the back end only.
-Individual filers' names come from core.product_public, which already masks them. Suggestions still pending are
-never read here: nothing a person has not approved reaches the page.
+Individual filers' names come from core.product_public, which already masks them.
+Suggestions still pending are never read here: nothing a person has not approved
+reaches the page.
 """
 
 from __future__ import annotations
