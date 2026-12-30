@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}相關性標註{% endblock %}
+{% block content %}
+<h1 style="font-size:1.2rem">相關性標註（檢索評估）</h1>
+<p class="muted">進度：已標 {{ done }} / {{ total }} 對。請僅依申報原文判斷；為避免影響判斷，本頁不顯示規則或 AI 的評分。</p>
+
+{% if total == 0 %}
+<div class="warn-box">尚無標註清單，請先執行 <code>uv run petfood eval-retrieval-sample</code>。</div>
+{% elif not task %}
+<div class="answer"><p><strong>已全部標註完成。</strong>執行 <code>uv run petfood eval-retrieval-report</code> 查看一致度。</p></div>
+<button type="button" onclick="undo()">返回上一筆</button>
+{% else %}
+<section class="layer"><h2>查詢句</h2>
+  <div class="body" style="font-size:1.3rem"><strong>{{ task.question }}</strong></div>
+</section>
+
+<section class="layer raw"><h2>商品的申報原文 <span class="badge">原料顯示前 {{ ingredient_chars }} 字、營養成分顯示前 {{ nutrition_chars }} 字，與 AI 評分員所見相同</span></h2>
+  <div class="body">
+  {% set p = task.product %}
+  <dl class="fields">
+    <dt>品名</dt><dd>{{ p.name or "" }}</dd>
+    <dt>種類</dt><dd>{{ p.item_type or "" }}</dd>
+    <dt>適用寵物</dt><dd>{{ p.suitable_for or "" }}</dd>
+    <dt>原料</dt><dd><pre class="text">{{ (p.ingredients or "")[:ingredient_chars] }}</pre></dd>
+    <dt>營養成分</dt><dd><pre class="text">{{ (p.nutrition_text or "")[:nutrition_chars] }}</pre></dd>
+  </dl>
+  </div>
+</section>
+
+<div style="display:flex; gap:.6rem; flex-wrap:wrap; margin:1rem 0">
+  <button type="button" onclick="grade(2)" style="padding:.6rem 1rem">2 符合（鍵盤 2）</button>
+  <button type="button" onclick="grade(1)" style="padding:.6rem 1rem">1 部分符合（鍵盤 1）</button>
+  <button type="button" onclick="grade(0)" style="padding:.6rem 1rem">0 不符合（鍵盤 0）</button>
+  <button type="button" onclick="undo()" style="padding:.6rem 1rem">返回上一筆（鍵盤 Backspace）</button>
+</div>
+<p id="err" class="sev-error"></p>
+
+<section class="layer"><h2>評分標準</h2><div class="body">
+  <ul>
+    <li><strong>2 符合</strong>：符合查詢句的所有要求。</li>
+    <li><strong>1 部分符合</strong>：明確要求（寵物、種類、年齡、須含或不含的原料、數值）皆符合，但模糊需求（挑嘴、軟一點、小顆粒、適口性等）僅部分符合，或無法從原文判斷。</li>
+    <li><strong>0 不符合</strong>：違反任一明確要求（例如查詢貓糧卻僅適用犬、查詢乾糧卻是零食、要求不含魚卻含魚或魚油），或與查詢無關。</li>
+    <li>原料清單未列出的成分，視為不含。</li>
+    <li>「低磷」「高蛋白」等需求：有標示且數值明顯偏低（或偏高）才給 2；未標示給 0。</li>
+  </ul>
+</div></section>
+
+<script>
+const task = {question: {{ task.question | tojson }}, food_id: {{ task.product.food_id | tojson }}};
+async function grade(g) {
+  const r = await fetch("/label", {method: "POST", headers: {"Content-Type": "application/json"},
+                                   body: JSON.stringify({...task, grade: g})});
+  if (r.ok) location.reload(); else document.getElementById("err").textContent = "儲存失敗：" + await r.text();
+}
+document.addEventListener("keydown", e => {
+  if (["0", "1", "2"].includes(e.key)) grade(Number(e.key));
+  if (e.key === "Backspace") undo();
+});
+</script>
+{% endif %}
+<script>
+async function undo() { await fetch("/label/undo", {method: "POST"}); location.reload(); }
+</script>
+{% endblock %}

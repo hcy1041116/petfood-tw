@@ -222,3 +222,50 @@ def test_sugar_only_on_its_own_not_inside_glucosamine():
     got = by_key("葡萄糖胺 500mg、蛋白質 30%以上\n糖\t1.2\t公克(g)")
     assert got["sugar"] == (None, None)  # the standalone 糖 line, grams of an unknown amount
     assert by_key("葡萄糖胺 500mg") == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "ash"),
+    [
+        # every way ash is written in the 2026-12-30 data that the parser missed
+        ("蛋白質21%、纖維0.1%、脂肪0.8%、灰質1%、水份82%", 1.0),  # A20220100048; 灰質 2,123
+        ("粗蛋白10%以上、粗灰粉2.5%以下", 2.5),  # 粗灰粉 721
+        ("粗灰質3%以下", 3.0),  # 111
+        ("灰粉2%", 2.0),  # 355
+        ("粗灰4%以下\n碳水化合物30%", 4.0),  # 粗灰 alone, 166
+        ("粗蛋白40%\r\n生灰\t6.0%\r\n水分8%", 6.0),  # 粗 mistyped as 生, 50
+        ("蛋白質5%\r\n灰3.1 %\r\n水分80%", 3.1),  # a bare 灰 before its number
+        ("粗蛋白32%以上\n灰   分:1.0%以下", 1.0),  # spaces inside the name
+        ("粗 灰 分:3% 以下", 3.0),
+    ],
+)
+def test_every_way_ash_is_written(text, ash):
+    assert by_key(text)["ash"][0] == ash
+
+
+def test_spaces_inside_a_nutrient_name_are_ignored():
+    text = "粗 蛋 白:30%以上\n粗 脂 肪:10%以上\n粗 纖 維:3%以下\n水 分:10%以下"
+    got = by_key(text)
+    assert (got["protein"][0], got["fat"][0], got["fiber"][0], got["moisture"][0]) == (
+        30,
+        10,
+        3,
+        10,
+    )
+
+
+def test_gray_in_a_colour_or_a_name_is_not_ash():
+    # 灰 alone only counts when a number follows
+    assert "ash" not in by_key("灰色顆粒約 2 公分，粗蛋白30%以上")
+
+
+def test_the_raw_snippet_is_the_filing_text_not_the_normalised_one():
+    # the page shows raw under 「原文」: it must be what the filer wrote
+    text = "蛋白質21%、灰質1%、水份82%、粗 脂 肪：８％以上"
+    raw = {n.key: n.raw for n in parse(text)}
+    assert raw["ash"].startswith("灰質1%")
+    assert raw["moisture"].startswith("水份82%")
+    assert raw["fat"].startswith("粗 脂 肪：８％以上")
+    assert all(r in text for r in raw.values())
+    assert raw["protein"] == "蛋白質21%、"  # up to the next nutrient, not into it
+    assert {n.key: n.raw for n in parse("水份82%\n【熱量】57kcal/100g")}["moisture"] == "水份82%"

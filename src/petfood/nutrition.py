@@ -6,7 +6,8 @@ so filers write it in two families of styles, and many variants of each:
 - guaranteed analysis, US style:  粗蛋白5.0%以上、水分20%(max)、蛋白質 ≥ 2.2％
 - Taiwan food nutrition label:    每一份量 320 公克 … 每100公克 蛋白質 17.2 公克
 
-How it works: normalise the text (full-width to half-width, 灰份 -> 灰分), find
+How it works: normalise the text (full-width to half-width, 灰份/灰質/粗灰粉 -> 灰分,
+spaces inside a name dropped), find
 every nutrient name, and read the stretch of text up to the next nutrient name
 for a number, its unit, a bound (以上/以下/min/max/≥/≤) and the basis set by the
 nearest header before it (每100公克, 每份, 每3g). Then express each value per
@@ -21,7 +22,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PARSER_VERSION = "4"
+PARSER_VERSION = "8"
 
 # canonical key -> names as filers write them (longer names are tried first)
 NUTRIENTS = {
@@ -146,10 +147,58 @@ class Nutrient:
     raw: str
 
 
+# a name written with spaces or tabs inside (粗 蛋 白, 水 分: 1,026 texts on 2026-12-30)
+_SPACED_NAMES = [
+    (re.compile("[ \t]*".join(map(re.escape, name))), name)
+    for name in sorted(
+        {n for names in NUTRIENTS.values() for n in names if not n.isascii() and len(n) > 1},
+        key=len,
+        reverse=True,
+    )
+]
+_NUMBER_NEXT = r"(?=[ \t]*[:：]?[ \t]*\d)"
+# how ash is written, counted on 2026-12-30: 灰質 2,123, 粗灰粉 721, 灰粉 355, 粗灰質 111,
+# 粗灰 166, 生灰 (粗 mistyped) 50, and a bare 灰 right before its number
+_ASH = [
+    (re.compile(r"灰[ \t]*[分份質粉]"), "灰分"),
+    (re.compile(r"粗[ \t]*灰(?!分)"), "粗灰分"),
+    (re.compile(r"生灰" + _NUMBER_NEXT), "粗灰分"),
+    (re.compile(rf"(?<![{CJK}])灰(?!分){_NUMBER_NEXT}"), "灰分"),
+]
+
+
+_PLAIN = [(re.compile(old), new) for old, new in (("水份", "水分"), ("≧", "≥"), ("≦", "≤"))]
+
+
+def _normalize_mapped(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """The normalised text, and for each of its characters the span of the original
+    text it came from, so a snippet can be shown exactly as the filer wrote it."""
+    chars: list[str] = []
+    spans: list[tuple[int, int]] = []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKC", ch):
+            chars.append(c)
+            spans.append((i, i + 1))
+    t = "".join(chars)
+    for pattern, new in (*_ASH, *_PLAIN, *_SPACED_NAMES):
+        parts: list[str] = []
+        new_spans: list[tuple[int, int]] = []
+        last = 0
+        for m in pattern.finditer(t):
+            parts.append(t[last : m.start()])
+            new_spans += spans[last : m.start()]
+            whole = (spans[m.start()][0], spans[m.end() - 1][1])
+            parts.append(new)
+            new_spans += [whole] * len(new)
+            last = m.end()
+        parts.append(t[last:])
+        new_spans += spans[last:]
+        t, spans = "".join(parts), new_spans
+    return t, spans
+
+
 def normalize(text: str) -> str:
-    t = unicodedata.normalize("NFKC", text or "")
-    t = t.replace("灰份", "灰分").replace("水份", "水分").replace("≧", "≥").replace("≦", "≤")
-    return t
+    return _normalize_mapped(text or "")[0]
 
 
 def _bases(text: str) -> list[tuple[int, str, float | None]]:
@@ -208,7 +257,8 @@ def _per_100g(key, value, unit, basis, serving_g) -> float | None:
 
 
 def parse(text: str | None) -> list[Nutrient]:
-    t = normalize(text or "")
+    text = text or ""
+    t, spans = _normalize_mapped(text)
     names = list(NAME_RE.finditer(t))
     bases = _bases(t)
     out = []
@@ -258,10 +308,16 @@ def parse(text: str | None) -> list[Nutrient]:
                 basis=basis,
                 serving_g=serving_g,
                 per_100g=_per_100g(key, value, unit, basis, serving_g),
-                raw=(name + window[: tail_end + 8]).strip(),
+                raw=_original(text, spans, m.start(), min(end, m.end() + tail_end + 8)),
             )
         )
     return out
+
+
+def _original(text: str, spans: list[tuple[int, int]], start: int, stop: int) -> str:
+    """The filer's own text behind normalised characters start..stop."""
+    # an opening bracket at the end belongs to the next heading (【熱量】)
+    return text[spans[start][0] : spans[stop - 1][1]].strip().rstrip("【（([［").strip()
 
 
 def _rank(n: Nutrient) -> tuple:

@@ -48,14 +48,14 @@ def test_exclude_fish_is_strict_and_skips_the_word_traps(db):
 
     # F1 has fish oil; F2's 魚腥草 is a plant; F5 lists no ingredients, so proves nothing
     assert sorted(ids(got)) == ["F2", "F3"]
-    assert got["rows"][0]["evidence"] == ["原料沒有魚類"]
+    assert got["rows"][0]["evidence"] == ["原料不含魚類"]
 
 
 def test_include_group_shows_the_words_that_matched(db):
     got = nlsearch.retrieve(db, Conditions(species="cat", include_groups=["chicken"]))
 
     assert sorted(ids(got)) == ["F1", "F2"]  # 火雞 is turkey, not chicken
-    assert got["rows"][0]["evidence"] == ["原料有雞肉：雞"]
+    assert got["rows"][0]["evidence"] == ["原料含雞肉（雞）"]
 
 
 def test_nutrient_limit_needs_a_stated_value(db):
@@ -143,6 +143,19 @@ def test_asking_again_costs_nothing(db, fake_llm):
     assert again["answer"].picks[0].food_id == "F2"
     row = db.execute("SELECT asked, model, prompt_tokens FROM search.nl_query").fetchone()
     assert row == (2, "fake-model", 20)  # still says which model wrote what is stored
+
+
+def test_a_changed_parse_prompt_parses_again(db, fake_llm, monkeypatch):
+    """Cached conditions belong to the prompt that made them: after a prompt change
+    the site must not keep the old reading."""
+    client = fake_llm(reply(PARSED), reply(PARSED))
+    nlsearch.parse_cached(db, "貓乾糧 不要魚底")
+    nlsearch.parse_cached(db, "貓乾糧 不要魚底")
+    assert len(client.calls) == 1
+
+    monkeypatch.setattr(nlsearch, "PARSE_SYSTEM", nlsearch.PARSE_SYSTEM + "\n- 新規則")
+    nlsearch.parse_cached(db, "貓乾糧 不要魚底")
+    assert len(client.calls) == 2
 
 
 @pytest.mark.parametrize(

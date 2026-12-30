@@ -17,8 +17,14 @@
   header a.home { font-weight: 700; font-size: 1.1rem; color: var(--ink); text-decoration: none; }
   .tag { font-size: .8rem; color: var(--muted); }
   .wrap { max-width: 960px; margin: 0 auto; padding: .8rem 1rem; }
-  .disclaimer { background: #fff4f4; border: 1px solid #f1c4c4; border-radius: 6px;
-                padding: .6rem .8rem; font-size: .9rem; margin: .8rem 0; }
+  .disclaimer { background: #fff8f6; border: 1px solid #f1c4c4; border-radius: 6px;
+                padding: .5rem .9rem; font-size: .85rem; margin: .8rem 0; color: #4a3a3a; }
+  .disclaimer strong { display: block; margin-bottom: .15rem; color: var(--ink); }
+  .disclaimer ul { margin: 0; padding-left: 1.2rem; }
+  .disclaimer li { margin: .1rem 0; }
+  footer dl { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: .4rem 0; }
+  footer dt { font-weight: 600; color: var(--ink); }
+  footer dd { margin: 0; }
   form.search { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
   form.search input[type=search] { flex: 1 1 18rem; padding: .5rem; font-size: 1rem;
                                    border: 1px solid var(--line); border-radius: 6px; }
@@ -66,15 +72,24 @@
   <a class="home" href="/">寵物食品申報資料查詢</a>
   <a href="/">關鍵字查詢</a>
   <a href="/ask">用一句話找</a>
-  <span class="tag">本機原型・資料日期 {{ data_date or "（尚未載入）" }}</span>
+  <span class="tag">原型｜資料日期：{{ data_date or "尚未載入" }}</span>
 </div></header>
 <main class="wrap">
-  <p class="disclaimer">{{ disclaimer }}</p>
+  <aside class="disclaimer" aria-label="使用須知">
+    <strong>使用須知</strong>
+    <ul>{% for line in disclaimer %}<li>{{ line }}</li>{% endfor %}</ul>
+  </aside>
   {% block content %}{% endblock %}
 </main>
 <footer><div class="wrap">
-  <p>農業部 {{ data_date.year if data_date else "" }} 寵物食品資料（政府資料開放平臺資料集 {{ dataset_id }}，{{ data_date or "" }} 版）。此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。政府資料開放授權條款：<a href="{{ license_url }}">{{ license_url }}</a></p>
-  <p>個人申報者的姓名以「個人申報者」顯示。本頁的自動整理和人工確認是本站加上的，不是農業部的資料。</p>
+  <dl>
+    <dt>資料來源與授權</dt>
+    <dd>農業部 {{ data_date.year if data_date else "" }} 寵物食品資料（政府資料開放平臺資料集 {{ dataset_id }}，{{ data_date or "" }} 版）。此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。政府資料開放授權條款：<a href="{{ license_url }}">{{ license_url }}</a></dd>
+    <dt>本站加工</dt>
+    <dd>商品頁的「自動整理」由本站程式產生，「人工確認」由本站人員審核，兩者皆非農業部提供的資料。</dd>
+    <dt>個人資料</dt>
+    <dd>個人申報者的姓名一律以「個人申報者」顯示。</dd>
+  </dl>
 </div></footer>
 </body>
 </html>

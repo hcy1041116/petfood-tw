@@ -324,10 +324,14 @@ def _describe(e: ValueError) -> str:
     return str(e)
 
 
+# 429s that are about money, not speed: waiting does not help
+MONEY_CODES = ("insufficient_quota", "api_key_spend_limit_exceeded")
+
+
 def _is_retryable(e: openai.APIError) -> bool:
     """Retry only transient errors: network, timeout, rate limit, 5xx. Not an empty quota."""
     if isinstance(e, openai.RateLimitError):
-        return getattr(e, "code", None) != "insufficient_quota"
+        return getattr(e, "code", None) not in MONEY_CODES
     return isinstance(e, (openai.APIConnectionError, openai.InternalServerError))
 
 
@@ -347,9 +351,18 @@ def _explain(e: openai.APIError | None, model: str) -> str:
             "以及有設 OPENAI_BASE_URL 時，網址的路徑是否正確。"
         )
     if isinstance(e, openai.RateLimitError):
-        if getattr(e, "code", None) == "insufficient_quota":
+        code = getattr(e, "code", None)
+        if code == "insufficient_quota":
             return "額度用完（429 insufficient_quota），請到帳戶加值或換一把金鑰。"
-        return "請求太頻繁（429），稍等再試，或調大 LLM_MIN_INTERVAL_SECONDS。"
+        if code == "api_key_spend_limit_exceeded":
+            return (
+                "這把金鑰到了它自己設定的花費上限（429 api_key_spend_limit_exceeded），"
+                "要到 OpenAI 後台的 API keys 調高上限，或換一把金鑰。"
+            )
+        return (
+            f"請求太頻繁（429 {code}），稍等再試，或調大 LLM_MIN_INTERVAL_SECONDS。"
+            f"服務的原文：{e.message[:300]}"
+        )
     if isinstance(e, openai.InternalServerError):
         return f"API 伺服器錯誤（{e.status_code}），通常是暫時性的。"
     if isinstance(e, openai.BadRequestError):

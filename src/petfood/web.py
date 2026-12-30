@@ -8,13 +8,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 
-from petfood import catalog, db, llm, nlsearch
+from petfood import catalog, db, llm, nlsearch, retrieval_eval
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+class HumanGrade(BaseModel):
+    question: str
+    food_id: str
+    grade: int
 
 
 EXAMPLES = ["貓乾糧 不要魚底", "標示磷低的貓罐頭", "幼貓 雞肉 無穀", "老狗 軟一點的零食"]
@@ -65,6 +72,30 @@ def create_app(conninfo: str | None = None, embedder=None) -> FastAPI:
                 error = str(exc)
         return page(request, "ask.html", q=q, result=result, error=error,
                     examples=EXAMPLES)  # fmt: skip
+
+    # human relevance labels (slice 10): sent as JSON, no form library needed
+    @app.get("/label", response_class=HTMLResponse)
+    def label_page(request: Request):
+        with db.connect(conninfo) as conn:
+            task = retrieval_eval.next_task(conn)
+            done, total = retrieval_eval.task_progress(conn)
+        return page(request, "label.html", task=task, done=done, total=total,
+                    ingredient_chars=400, nutrition_chars=300)  # fmt: skip
+
+    @app.post("/label")
+    def label_save(body: HumanGrade):
+        try:
+            with db.connect(conninfo) as conn:
+                retrieval_eval.save_human(conn, body.question, body.food_id, body.grade)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return {"ok": True}
+
+    @app.post("/label/undo")
+    def label_undo():
+        with db.connect(conninfo) as conn:
+            retrieval_eval.undo_last_human(conn)
+        return {"ok": True}
 
     @app.get("/food/{food_id}", response_class=HTMLResponse)
     def product_page(request: Request, food_id: str):

@@ -81,6 +81,31 @@ def test_empty_quota_is_not_retried(fake_llm):
     assert len(client.calls) == 1
 
 
+def _rate_limit(code, message="Rate limit reached"):
+    err = openai.RateLimitError(
+        message, response=httpx.Response(429, request=_REQ), body={"code": code}
+    )
+    err.code = code
+    return err
+
+
+def test_a_key_spend_limit_is_not_retried_and_says_so(fake_llm):
+    # what OpenAI sent on 2026-12-26 when the key's own spend limit was reached
+    client = fake_llm(_rate_limit("api_key_spend_limit_exceeded", "Your API key has reached"))
+
+    with pytest.raises(llm.LLMError, match="花費上限"):
+        llm.ask("hi")
+    assert len(client.calls) == 1
+
+
+def test_an_unknown_429_shows_what_the_service_said(fake_llm):
+    err = _rate_limit("something_new", "Limit on tokens per day (TPD) reached")
+    fake_llm(err, err, err)
+
+    with pytest.raises(llm.LLMError, match="tokens per day"):
+        llm.ask("hi")
+
+
 def test_each_successful_call_logs_tokens_but_not_the_prompt(fake_llm):
     fake_llm(_timeout(), "好")
 

@@ -21,10 +21,20 @@
 {"question": "小顆粒的幼犬乾糧", "expected": {"species": "dog", "item_types": ["乾飼糧"], "stage": "young", "has_semantic": true}}
 {"question": "狗的潔牙骨 不要有乳製品", "expected": {"species": "dog", "item_types": ["潔牙骨"], "exclude_groups": ["dairy"]}}
 {"question": "貓的營養品", "expected": {"species": "cat", "item_types": ["補助食品"]}}
-{"question": "狗狗凍乾生肉", "expected": {"species": "dog", "item_types": ["生鮮、冷凍"]}}
+{"question": "狗狗凍乾生肉", "expected": {"species": "dog", "include_terms": ["凍乾"]}}
 {"question": "水分 80% 以上的貓主食罐", "expected": {"species": "cat", "item_types": ["罐頭"], "nutrients": [{"nutrient": "moisture", "op": ">=", "value": 80, "basis": "as_fed"}]}}
 {"question": "皇家的貓乾糧", "expected": {"species": "cat", "item_types": ["乾飼糧"], "include_terms": ["皇家"]}}
 {"question": "羊肉 無穀 狗罐頭", "expected": {"species": "dog", "item_types": ["罐頭"], "include_groups": ["lamb"], "exclude_groups": ["grain"]}}
 {"question": "鈉低於 0.3% 的狗零食", "expected": {"species": "dog", "item_types": ["零食"], "nutrients": [{"nutrient": "sodium", "op": "<=", "value": 0.3, "basis": "as_fed"}]}}
 {"question": "貓 不要蝦蟹貝類", "expected": {"species": "cat", "exclude_groups": ["seafood"]}}
 {"question": "雞肉", "expected": {"include_groups": ["chicken"]}}
+{"question": "適口性好的貓罐頭", "expected": {"species": "cat", "item_types": ["罐頭"], "has_semantic": true}}
+{"question": "顆粒比較大的大型犬飼料", "expected": {"species": "dog", "item_types": ["乾飼糧"], "has_semantic": true}}
+{"question": "湯汁多的貓餐包", "expected": {"species": "cat", "item_types": ["罐頭"], "has_semantic": true}}
+{"question": "幼犬訓練用的小零食", "expected": {"species": "dog", "item_types": ["零食"], "stage": "young", "has_semantic": true}}
+{"question": "口感酥脆的狗餅乾", "expected": {"species": "dog", "item_types": ["零食"], "has_semantic": true}}
+{"question": "不要魚、口味清淡的貓罐頭", "expected": {"species": "cat", "item_types": ["罐頭"], "exclude_groups": ["fish"], "has_semantic": true}}
+{"question": "老貓吃的好咀嚼的乾糧", "expected": {"species": "cat", "item_types": ["乾飼糧"], "stage": "senior", "has_semantic": true}}
+{"question": "可以拌飯的狗狗肉鬆", "expected": {"species": "dog", "has_semantic": true}}
+{"question": "雞肉口味、適合挑食狗的罐頭", "expected": {"species": "dog", "item_types": ["罐頭"], "include_groups": ["chicken"], "has_semantic": true}}
+{"question": "單一肉源的狗乾糧", "expected": {"species": "dog", "item_types": ["乾飼糧"], "has_semantic": true}}

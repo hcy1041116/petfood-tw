@@ -152,17 +152,21 @@ def test_a_suggestion_that_creates_a_new_problem_is_blocked():
     reasons = suggest.check(s, "R2", "nutrition_text", text, None, {})
 
     assert reasons == [
-        "套用之後出現新的問題：R3 nutrition_sum 至少要有的成分加起來超過 100%（110%）"
+        "套用之後出現新的問題：R3 nutrition_sum 蛋白質、脂肪、纖維、灰分、水分等成分的標示值合計超過 100%（110%）"
     ]
 
 
 def test_prompt_gives_r3_context_and_the_text():
-    issue = {"rule_id": "R3", "message": "每 100 公克超過 100 公克（109.1）", "current": OVER}
+    issue = {
+        "rule_id": "R3",
+        "message": "換算後每 100 公克超過 100 公克（109.1 公克）",
+        "current": OVER,
+    }
 
     p = suggest.prompt_for(OVER_TEXT, "罐頭", issue)
 
     assert "食品種類：罐頭" in p
-    assert "規則找到的問題：每 100 公克超過 100 公克（109.1）" in p
+    assert "規則找到的問題：換算後每 100 公克超過 100 公克（109.1 公克）" in p
     assert "protein：每 100 公克 109.1" in p
     assert p.endswith(f"<<<\n{OVER_TEXT}\n>>>")
 

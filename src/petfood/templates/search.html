@@ -3,7 +3,7 @@
 <form class="search" method="get" action="/">
   <input type="search" name="q" value="{{ q }}" placeholder="品名或原料，例如：鮭魚、雞肉、皇家" aria-label="關鍵字">
   <select name="species" aria-label="適用寵物">
-    <option value="">犬貓都列</option>
+    <option value="">全部寵物</option>
     {% for key, label in species_label.items() %}
     <option value="{{ key }}" {% if species == key %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
@@ -14,11 +14,11 @@
     <option value="{{ t }}" {% if item_type == t %}selected{% endif %}>{{ t }}</option>
     {% endfor %}
   </select>
-  <button type="submit">查詢</button>
+  <button type="submit">搜尋</button>
 </form>
-<p class="muted">關鍵字同時查品名和原料（申報網只能查品名）。品名符合的排在前面。適用寵物依申報的「適用寵物」文字判斷。</p>
+<p class="muted">關鍵字會同時比對品名與原料（官方申報網僅能查詢品名），品名相符的商品排在前面。「適用寵物」依申報內容判定。</p>
 
-<p><strong>{{ "{:,}".format(result.total) }}</strong> 筆{% if result.total %}，第 {{ result.page }} / {{ "{:,}".format(result.pages) }} 頁{% endif %}</p>
+<p>共 <strong>{{ "{:,}".format(result.total) }}</strong> 筆{% if result.total %}｜第 {{ result.page }}／{{ "{:,}".format(result.pages) }} 頁{% endif %}</p>
 
 {% if result.rows %}
 <table>
@@ -27,19 +27,19 @@
   {% for r in result.rows %}
   <tr>
     <td><a href="/food/{{ r.food_id }}">{{ r.name or "（品名空白）" }}</a>
-      <div class="muted">{{ r.food_id }}{% if q and not r.in_name %}・原料符合{% endif %}</div></td>
+      <div class="muted">{{ r.food_id }}{% if q and not r.in_name %}｜原料相符{% endif %}</div></td>
     <td>{{ r.item_type or "" }}</td>
     <td>{{ r.suitable_for or "" }}</td>
     <td>
-      {% if r.issues %}<span class="pill issue">疑點 {{ r.issues }}</span>{% endif %}
-      {% if r.confirmed %}<span class="pill ok">有人工確認</span>{% endif %}
+      {% if r.issues %}<span class="pill issue">資料疑點 {{ r.issues }}</span>{% endif %}
+      {% if r.confirmed %}<span class="pill ok">已人工確認</span>{% endif %}
     </td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p>沒有符合的商品。</p>
+<p>查無符合的商品。</p>
 {% endif %}
 
 {% if result.pages > 1 %}

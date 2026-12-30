@@ -67,7 +67,7 @@ def check_nutrients(nut: dict[str, tuple], item_type: str | None) -> list[tuple]
                     "R3",
                     key,
                     "error",
-                    f"每 100 公克超過 100 公克（{per100:g}）",
+                    f"換算後每 100 公克超過 100 公克（{per100:g} 公克）",
                     {"per_100g": per100, "raw": raw},
                 )
             )
@@ -87,7 +87,7 @@ def check_nutrients(nut: dict[str, tuple], item_type: str | None) -> list[tuple]
                 "R3",
                 "nutrition_sum",
                 "error",
-                f"至少要有的成分加起來超過 100%（{sum(lower.values()):g}%）",
+                f"蛋白質、脂肪、纖維、灰分、水分等成分的標示值合計超過 100%（{sum(lower.values()):g}%）",
                 {"values": lower},
             )
         )
@@ -105,7 +105,7 @@ def check_nutrients(nut: dict[str, tuple], item_type: str | None) -> list[tuple]
                     "R4",
                     "moisture",
                     "warn",
-                    f"半溼性飼糧的水分應在 20～35%，標示是 {raw}",
+                    f"半溼性飼糧的水分應為 20～35%，申報為「{raw}」",
                     {"moisture": m, "bound": bound, "item_type": item_type},
                 )
             )
@@ -115,7 +115,7 @@ def check_nutrients(nut: dict[str, tuple], item_type: str | None) -> list[tuple]
                     "R4",
                     "moisture",
                     "warn",
-                    f"乾飼糧的水分達 20% 以上，照申報網的分類已屬半溼性，標示是 {raw}",
+                    f"乾飼糧的水分達 20% 以上，依申報網分類應屬半溼性飼糧（申報為「{raw}」）",
                     {"moisture": m, "bound": bound, "item_type": item_type},
                 )
             )
@@ -162,7 +162,7 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
         for field, label in REQUIRED.items():
             if _blank(row[field]):
                 issues.append(
-                    _issue(food_id, "R1", field, "error", f"{label}是空白的", {"value": row[field]})
+                    _issue(food_id, "R1", field, "error", f"{label}空白", {"value": row[field]})
                 )
 
         if not _blank(nut_text) and counted.get(food_id, 0) == 0 and food_id not in curated:
@@ -172,7 +172,7 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
                     "R2",
                     "nutrition_text",
                     "warn",
-                    "營養成分有文字，但讀不到任何數值",
+                    "營養成分有內容，但未能解析出任何數值",
                     {"text": nut_text[:300]},
                 )
             )
@@ -189,14 +189,21 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
                     "R5",
                     "suitable_for",
                     "warn",
-                    "適用寵物沒有寫出犬或貓",
+                    "適用寵物未載明犬或貓",
                     {"value": suitable},
                 )
             )
 
         if food_id not in listing:
             issues.append(
-                _issue(food_id, "R6", "only_in_open_data", "warn", "開放資料有，申報網列表沒有", {})
+                _issue(
+                    food_id,
+                    "R6",
+                    "only_in_open_data",
+                    "warn",
+                    "僅見於開放資料，申報網列表無此商品",
+                    {},
+                )
             )
         elif normalize_name(name) != normalize_name(listing[food_id]):
             issues.append(
@@ -205,7 +212,7 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
                     "R6",
                     "name",
                     "warn",
-                    "兩個來源的品名不同",
+                    "開放資料與申報網的品名不一致",
                     {"open_data": name, "registry_list": listing[food_id]},
                 )
             )
@@ -220,7 +227,14 @@ def find_issues(conn: psycopg.Connection) -> list[dict]:
         """
     ):
         issues.append(
-            _issue(food_id, "R6", "only_in_registry_list", "warn", "申報網列表有，開放資料沒有", {})
+            _issue(
+                food_id,
+                "R6",
+                "only_in_registry_list",
+                "warn",
+                "僅見於申報網列表，開放資料無此商品",
+                {},
+            )
         )
     return issues
 

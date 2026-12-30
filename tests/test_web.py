@@ -72,7 +72,7 @@ def test_search_matches_ingredients_not_only_names(client):
 
     assert "雞肉條" in html  # in the name
     assert "鮭魚成貓乾糧" in html  # only in the ingredients
-    assert "原料符合" in html
+    assert "原料相符" in html
     assert html.index("雞肉條") < html.index("牛肉丁")  # name matches first
     assert "<strong>3</strong> 筆" in html
 
@@ -108,7 +108,7 @@ def test_every_page_has_disclaimer_attribution_and_no_personal_name(client):
         client.get("/food/NOPE"),
     ]
     for r in pages:
-        assert catalog.DISCLAIMER in r.text
+        assert all(line in r.text for line in catalog.DISCLAIMER)
         assert "政府資料開放授權條款" in r.text and "https://data.gov.tw/license" in r.text
         assert (
             "農業部 2026 寵物食品資料（政府資料開放平臺資料集 93696，2026-12-14 版）。"
@@ -135,24 +135,24 @@ def test_product_page_shows_three_layers_with_original_text(client):
     assert "資料日期 2026-12-14" in html
     assert "petfood.moa.gov.tw/Web/Food" in html
     assert "30 % 以上" in html  # parsed, with its bound
-    assert "這筆還沒有人工確認的更正" in html
+    assert "此商品尚無人工確認的更正" in html
 
 
 def test_not_stated_is_not_the_same_as_low(client):
     f1 = client.get("/food/F1").text
     assert "0.8 %" in f1  # phosphorus: stated, and low
     assert "粗纖維：未標示" in f1
-    assert "「未標示」是原文沒寫，不代表含量低" in f1
+    assert "「未標示」表示申報原文未載明，不代表含量低" in f1
 
     # 鈣 is named but has no number: that is not "未標示"
     f2 = client.get("/food/F2").text
-    assert "鈣：原文有提到，但沒讀出數值" in f2
+    assert "鈣：原文列有此項目，但未能解析數值" in f2
     assert "鈣：未標示" not in f2
 
     # numbers the parser could not read at all (R2): nothing can be called "未標示"
     f4 = client.get("/food/F4").text
-    assert "未標示" not in f4.replace(catalog.DISCLAIMER, "")
-    assert "粗纖維：原文有數字，但沒讀出（請看原文）" in f4
+    assert "未標示" not in f4.replace(catalog.DISCLAIMER[2], "")
+    assert "粗纖維：原文含數值，但未能解析，請參閱原文" in f4
 
 
 def test_dry_matter_shows_the_formula_and_the_numbers_used(client):
@@ -160,7 +160,7 @@ def test_dry_matter_shows_the_formula_and_the_numbers_used(client):
 
     assert "30 ÷ (100 − 10) × 100 = 33.33" in html
     assert "水分 10 %（以下）" in html
-    assert "是估計，不是實測值" in html
+    assert "僅供參考，並非實測值" in html
 
 
 def test_no_dry_matter_without_moisture(client):
@@ -170,22 +170,22 @@ def test_no_dry_matter_without_moisture(client):
 def test_no_dry_matter_when_the_numbers_contradict_each_other(client):
     html = client.get("/food/F7").text  # 60 + 45 + 5 = 110 %: an open R3 issue
 
-    assert "加起來超過 100%" in html
+    assert "合計超過 100%" in html
     assert "÷ (100 − 5)" not in html  # each ratio alone would look fine
-    assert "原文數值互相矛盾，不換算乾物比" in html
+    assert "原文數值互相矛盾，不計算乾物比" in html
 
     html = client.get("/food/F8").text  # no R3, yet 17 / (100 - 84) > 100 %
-    assert "加起來超過 100%" not in html
+    assert "合計超過 100%" not in html
     assert "÷ (100 − 84)" not in html
-    assert "原文數值互相矛盾，不換算乾物比" in html
+    assert "原文數值互相矛盾，不計算乾物比" in html
 
 
 def test_rule_issues_are_shown_as_unconfirmed(client):
     html = client.get("/food/F3").text  # the default nutrition text, no issue
-    assert "規則沒有找到疑點" in html
+    assert "規則檢查未發現疑點" in html
 
     html = client.get("/food/F4").text
-    assert "營養成分有文字，但讀不到任何數值" in html
+    assert "營養成分有內容，但未能解析出任何數值" in html
 
 
 def test_approved_value_shows_in_layer_three_and_pending_never_shows(conn, client, fake_llm):
@@ -193,17 +193,17 @@ def test_approved_value_shows_in_layer_three_and_pending_never_shows(conn, clien
 
     f4 = client.get("/food/F4").text
     human = f4[f4.index("3. 人工確認") :]
-    assert "依原文讀出數值" in human
+    assert "依原文重新解析的數值" in human
     assert "38.6 g（每 100 公克）" in human
     assert "每100公克38.6克" in human  # the quote it rests on
-    assert "這筆還沒有人工確認的更正" not in human
+    assert "此商品尚無人工確認的更正" not in human
 
     f5 = client.get("/food/F5").text
     assert "77.7" not in f5
-    assert "這筆還沒有人工確認的更正" in f5
+    assert "此商品尚無人工確認的更正" in f5
 
     listed = client.get("/", params={"q": "側邊"}).text
-    assert "有人工確認" in listed
+    assert "已人工確認" in listed
 
 
 def test_version_history_lists_changed_fields(conn, client, tmp_path):
@@ -212,8 +212,8 @@ def test_version_history_lists_changed_fields(conn, client, tmp_path):
 
     html = client.get("/food/F1").text
 
-    assert "2026-12-15 ～ 現在" in html
-    assert "改了 原料" in html
+    assert "2026-12-15 ～ 今" in html
+    assert "變更原料" in html
     assert "鮭魚、雞肉粉、魚油" in html
     assert "2026-12-14 ～ 2026-12-15" in html
 
@@ -224,7 +224,7 @@ def test_individual_filer_name_change_is_not_shown(conn, client, tmp_path):
 
     html = client.get("/food/F2").text
 
-    assert "改了 申報者" in html
+    assert "變更申報者" in html
     assert PERSON not in html and "李大同" not in html
 
 
@@ -250,7 +250,7 @@ def test_ask_shows_conditions_results_and_a_checked_answer(client, fake_llm):
     assert "原料只有雞肉" in html
     assert "雞肉條" in html  # F2, a dog product
     assert "鮭魚成貓乾糧" not in html  # a cat product
-    assert catalog.DISCLAIMER in html
+    assert all(line in html for line in catalog.DISCLAIMER)
     assert PERSON not in html
 
 
@@ -264,7 +264,7 @@ def test_ask_hides_an_answer_that_fails_the_checks(client, fake_llm):
     html = client.get("/ask", params={"q": "狗"}).text
 
     assert "可以改善腎臟" not in html
-    assert "AI 的說明沒通過檢查" in html
+    assert "AI 摘要未通過原文核對" in html
     assert "雞肉條" in html  # results stay
 
 
@@ -274,7 +274,7 @@ def test_ask_without_llm_settings_fails_loudly(client, monkeypatch):
     r = client.get("/ask", params={"q": "貓乾糧"})
 
     assert r.status_code == 200
-    assert "沒辦法查詢" in r.text and "OPENAI_API_KEY" in r.text
+    assert "暫時無法查詢" in r.text and "OPENAI_API_KEY" in r.text
 
 
 def test_ask_without_a_question_calls_nothing(client, fake_llm):

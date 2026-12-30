@@ -103,6 +103,15 @@ def violations(conn: psycopg.Connection, c: Conditions, row: dict) -> list[str]:
         out.append("species")
     if c.item_types and row["item_type"] not in c.item_types:
         out.append("item_type")
+    if c.stage and not re.search(
+        nlsearch.STAGE_RE[c.stage],
+        f"{row['suitable_for'] or ''} {row['name'] or ''}",
+        re.IGNORECASE,
+    ):
+        out.append("stage")
+    for t in c.include_terms:
+        if t.lower() not in f"{row['name'] or ''}\n{row['ingredients'] or ''}".lower():
+            out.append(f"include_term:{t}")
     for g in c.include_groups:
         if not ingredients.matches(g, row["ingredients"]):
             out.append(f"include:{g}")

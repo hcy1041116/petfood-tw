@@ -59,6 +59,13 @@ uv run petfood eval-search --limit 5
 # 模糊需求用的向量（付費，先跑 5 筆看費用；資料庫要用 docker/db.Dockerfile 的映像檔）
 uv run petfood embed --limit 5
 
+# 檢索評估：7 種做法（向量、BM25、混合、條件篩選、reranker…）在 37 題上比 nDCG@10
+# 設計見 docs/adr/0004-retrieval-eval-design.md
+uv run petfood eval-retrieval-run                        # 每種做法取前 20 筆
+uv run petfood eval-retrieval-judge --limit 5            # 規則先判，再交給 LLM 評分員（預設用 claude -p）
+uv run petfood eval-retrieval-sample                     # 抽人工盲標的組合，到 /label 標
+uv run petfood eval-retrieval-report                     # 指標、排列檢定、評分員和人工的一致度
+
 # 每日排程：起 Airflow（UI 在 http://127.0.0.1:8081），petfood_daily 每天 06:17 跑
 docker compose --profile airflow up -d --build
 

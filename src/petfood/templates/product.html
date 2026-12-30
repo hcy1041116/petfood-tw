@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ p.name }}{% endblock %}
 {% block content %}
-<p><a href="javascript:history.back()">← 回到查詢結果</a></p>
+<p><a href="javascript:history.back()">← 返回查詢結果</a></p>
 <h1>{{ p.name or "（品名空白）" }}</h1>
-<p class="muted">食品編號 {{ p.food_id }}・資料日期 {{ data_date }}・這個版本從 {{ p.version_since }} 起</p>
+<p class="muted">食品編號 {{ p.food_id }}｜資料日期 {{ data_date }}｜本版本自 {{ p.version_since }} 起</p>
 
 <section class="layer raw">
-  <h2>1. 申報原文 <span class="badge">農業部申報原文，照原樣顯示</span></h2>
+  <h2>1. 申報原文 <span class="badge">農業部資料，原樣呈現</span></h2>
   <div class="body">
     <dl class="fields">
       <dt>品名</dt><dd>{{ p.name or "（空白）" }}</dd>
@@ -21,21 +21,21 @@
       <dt>來源</dt><dd>{{ p.source_type or "（空白）" }}</dd>
       <dt>申報者</dt><dd>{{ p.filer_name or "（空白）" }}</dd>
     </dl>
-    <p class="muted">到官方申報網核對：<a href="{{ registry_url }}" rel="noopener">{{ registry_url }}</a>。申報網沒有單一商品的網址，請用品名查詢，再對照食品編號 {{ p.food_id }}。</p>
+    <p class="muted">核對官方資料：請至<a href="{{ registry_url }}" rel="noopener">寵物食品申報網</a>以品名查詢，再比對食品編號 {{ p.food_id }}（申報網未提供單一商品的網址）。</p>
   </div>
 </section>
 
 <section class="layer auto">
-  <h2>2. 自動整理 <span class="badge">自動整理，未經人工確認</span></h2>
+  <h2>2. 自動整理 <span class="badge">本站程式產生，未經人工確認</span></h2>
   <div class="body">
-    <h3>從營養成分原文讀出的數值</h3>
+    <h3>營養成分（由原文解析）</h3>
     {% if auto %}
     <table>
-      <thead><tr><th>營養素</th><th>標示</th><th>換算每 100 公克</th><th>原文片段</th></tr></thead>
+      <thead><tr><th>營養素</th><th>標示值</th><th>每 100 公克</th><th>原文</th></tr></thead>
       <tbody>
       {% for n in auto %}
       <tr>
-        <td>{{ n.label }}{% if n.replaced %} <span class="pill ok">已有人工確認，見第 3 層</span>{% endif %}</td>
+        <td>{{ n.label }}{% if n.replaced %} <span class="pill ok">已人工確認，見第 3 部分</span>{% endif %}</td>
         <td class="num">{{ n.stated }}</td>
         <td class="num">{{ n.per_100g }}</td>
         <td><code class="raw">{{ n.raw }}</code></td>
@@ -43,27 +43,27 @@
       {% endfor %}
       </tbody>
     </table>
-    <p class="muted">「以上」「以下」是業者申報的保證值，不是實際含量。</p>
+    <p class="muted">「以上」「以下」為業者申報的保證值，並非實際含量。</p>
     {% else %}
-    <p>沒有讀出任何數值。</p>
+    <p>原文中未解析出任何數值。</p>
     {% endif %}
 
     {% if missing %}
-    <h3>常見營養素沒有讀到的</h3>
+    <h3>未取得數值的常見營養素</h3>
     <ul>
       {% for m in missing %}<li>{{ m.label }}：{{ m.status }}</li>{% endfor %}
     </ul>
-    {% if any_not_stated %}<p class="muted">「未標示」是原文沒寫，不代表含量低。台灣沒有強制的營養標示項目。</p>{% endif %}
+    {% if any_not_stated %}<p class="muted">「未標示」表示申報原文未載明，不代表含量低；現行規定並未強制寵物食品標示特定營養項目。</p>{% endif %}
     {% endif %}
 
     {% if contradicts %}
-    <h3>乾物比（扣掉水分後的比例）</h3>
-    <p>原文數值互相矛盾，不換算乾物比（見下方疑點）。</p>
+    <h3>乾物比（扣除水分後的比例）</h3>
+    <p>原文數值互相矛盾，不計算乾物比（詳見下方資料疑點）。</p>
     {% elif dry_matter %}
-    <h3>乾物比（扣掉水分後的比例）</h3>
-    <p class="muted">用水分 {{ dry_matter.moisture }} %{% if dry_matter.moisture_bound %}（{{ dry_matter.moisture_bound }}）{% endif %}換算，原文：<code class="raw">{{ dry_matter.moisture_raw }}</code>。依保證值換算，是估計，不是實測值。</p>
+    <h3>乾物比（扣除水分後的比例）</h3>
+    <p class="muted">以水分 {{ dry_matter.moisture }} %{% if dry_matter.moisture_bound %}（{{ dry_matter.moisture_bound }}）{% endif %}換算，原文為 <code class="raw">{{ dry_matter.moisture_raw }}</code>。依保證值推算，僅供參考，並非實測值。</p>
     <table>
-      <thead><tr><th>營養素</th><th>標示 %</th><th>乾物比 %</th><th>算法</th></tr></thead>
+      <thead><tr><th>營養素</th><th>標示值 %</th><th>乾物比 %</th><th>算式</th></tr></thead>
       <tbody>
       {% for r in dry_matter.rows %}
       <tr><td>{{ r.label }}</td><td class="num">{{ r.as_fed }}</td><td class="num">{{ r.dm }}</td><td class="muted">{{ r.formula }}</td></tr>
@@ -72,25 +72,25 @@
     </table>
     {% endif %}
 
-    <h3>規則找到的疑點</h3>
+    <h3>資料疑點（規則檢查）</h3>
     {% if issues %}
     <ul>
       {% for i in issues %}<li><span class="sev-{{ i.severity }}">{{ i.severity_label }}</span> {{ i.message }} <span class="muted">（{{ i.rule_id }}）</span></li>{% endfor %}
     </ul>
     {% else %}
-    <p>規則沒有找到疑點。</p>
+    <p>規則檢查未發現疑點。</p>
     {% endif %}
   </div>
 </section>
 
 <section class="layer human">
-  <h2>3. 人工確認 <span class="badge">已人工確認</span></h2>
+  <h2>3. 人工確認 <span class="badge">經本站人員審核</span></h2>
   <div class="body">
     {% if kinds or confirmed %}
     {% for k in kinds %}<p><strong>{{ k }}</strong></p>{% endfor %}
     {% if confirmed %}
     <table>
-      <thead><tr><th>營養素</th><th>確認後</th><th>換算每 100 公克</th><th>自動讀出的是</th><th>原文對照</th></tr></thead>
+      <thead><tr><th>營養素</th><th>確認值</th><th>每 100 公克</th><th>原自動解析值</th><th>原文</th></tr></thead>
       <tbody>
       {% for n in confirmed %}
       <tr><td>{{ n.label }}</td><td class="num">{{ n.stated }}</td><td class="num">{{ n.per_100g }}</td><td class="num muted">{{ n.was }}</td><td><code class="raw">{{ n.quote }}</code></td></tr>
@@ -99,32 +99,32 @@
     </table>
     {% endif %}
     {% else %}
-    <p>這筆還沒有人工確認的更正。</p>
+    <p>此商品尚無人工確認的更正。</p>
     {% endif %}
   </div>
 </section>
 
 <section class="layer">
-  <h2>版本紀錄 <span class="badge">我們從 2026-12-13 開始每天收資料，更早的變更看不到</span></h2>
+  <h2>版本紀錄 <span class="badge">本站自 2026-12-13 起每日收錄，此前的變更無紀錄</span></h2>
   <div class="body">
     <ul>
     {% for v in history %}
-      <li>{{ v.valid_from }} ～ {{ v.valid_to or "現在" }}
-        {% if v.changes %}：改了 {{ v.changes | map(attribute="label") | join("、") }}
-        <details><summary class="muted">看改了什麼</summary>
+      <li>{{ v.valid_from }} ～ {{ v.valid_to or "今" }}
+        {% if v.changes %}：變更{{ v.changes | map(attribute="label") | join("、") }}
+        <details><summary class="muted">查看變更內容</summary>
           <table>
-            <thead><tr><th>欄位</th><th>改之前</th><th>改之後</th></tr></thead>
+            <thead><tr><th>欄位</th><th>變更前</th><th>變更後</th></tr></thead>
             <tbody>
             {% for c in v.changes %}
             <tr><td>{{ c.label }}</td>
-              {% if c.before is none and c.after is none %}<td colspan="2" class="muted">（申報者名稱有變更，個人申報者不顯示）</td>
+              {% if c.before is none and c.after is none %}<td colspan="2" class="muted">（申報者名稱已變更；個人申報者不顯示姓名）</td>
               {% else %}<td><pre class="text">{{ c.before or "（空白）" }}</pre></td><td><pre class="text">{{ c.after or "（空白）" }}</pre></td>{% endif %}
             </tr>
             {% endfor %}
             </tbody>
           </table>
         </details>
-        {% elif not loop.last %}{% else %}（第一次看到）{% endif %}
+        {% elif not loop.last %}{% else %}（首次收錄）{% endif %}
       </li>
     {% endfor %}
     </ul>

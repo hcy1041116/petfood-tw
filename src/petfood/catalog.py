@@ -22,9 +22,11 @@ PER_PAGE = 20
 REGISTRY_SEARCH_URL = "https://petfood.moa.gov.tw/Web/Food"
 LICENSE_URL = "https://data.gov.tw/license"
 DATASET_ID = "93696"
+# shown at the top of every page, one point per line
 DISCLAIMER = (
-    "本站整理農業部申報資料，數值依業者申報原文；申報不是品質認證，也不是獸醫建議。"
-    "「未標示」不代表含量低。寵物有健康狀況請先問獸醫師。"
+    "所有數值皆為業者向農業部申報的內容，未經本站或主管機關檢驗。",
+    "完成申報不代表品質認證；本站內容亦非獸醫建議，寵物如有健康狀況，請先諮詢獸醫師。",
+    "營養素顯示「未標示」，表示申報內容未載明，不代表含量低。",
 )
 
 SPECIES = {"dog": nutrition.DOG_RE.pattern, "cat": nutrition.CAT_RE.pattern}
@@ -47,12 +49,12 @@ BASIS_LABEL = {
     "per_100g": "每 100 公克",
     "per_serving": "每份",
     "per_pack": "每包",
-    "unspecified": "沒寫基準",
+    "unspecified": "未註明基準",
 }
 KIND_LABEL = {
-    "extract": "依原文讀出數值",
-    "no_value": "營養成分原文沒有數值",
-    "unreliable": "原文本身矛盾，下列數值不可用",
+    "extract": "依原文重新解析的數值",
+    "no_value": "營養成分原文未載明數值",
+    "unreliable": "原文數值互相矛盾，下列數值不予採用",
 }
 FIELD_LABEL = {
     "fname": "品名", "fitem": "食品種類", "fsource": "來源", "fwcn": "包裝",
@@ -171,14 +173,16 @@ def describe(n: dict) -> str:
     if n.get("basis") == "per_serving" and n.get("serving_g"):
         basis = f"每份 {_fmt(n['serving_g'])} 公克"
     out = " ".join(parts)
-    if basis and n.get("unit") != "%":
+    unit = n.get("unit") or ""
+    # kcal/100g, mg/kg: the unit already says what the amount is per
+    if basis and unit != "%" and "/" not in unit:
         out += f"（{basis}）"
     return out
 
 
 def per_100g_text(n: dict, key: str) -> str:
     if n.get("per_100g") is None:
-        return "換算不出"
+        return "無法換算"
     unit = "大卡" if key == "energy" else "%"
     return f"{_fmt(n['per_100g'])} {unit}"
 
@@ -311,9 +315,9 @@ def product(conn: psycopg.Connection, food_id: str) -> dict | None:
         if key in parsed_by or key in curated_by:
             continue
         if key in in_text:
-            status = "原文有提到，但沒讀出數值（請看原文）"
+            status = "原文列有此項目，但未能解析數值，請參閱原文"
         elif unread and "no_value" not in kinds:
-            status = "原文有數字，但沒讀出（請看原文）"
+            status = "原文含數值，但未能解析，請參閱原文"
         else:
             status = NOT_STATED
         missing.append({"label": NUTRIENT_LABEL[key], "status": status})
@@ -324,10 +328,10 @@ def product(conn: psycopg.Connection, food_id: str) -> dict | None:
         confirmed.append(
             {
                 "label": NUTRIENT_LABEL[key],
-                "stated": "不可用（原文矛盾）" if n["unreliable"] else describe(n),
+                "stated": "不予採用（原文矛盾）" if n["unreliable"] else describe(n),
                 "per_100g": "" if n["unreliable"] else per_100g_text(n, key),
                 "quote": n["raw"],
-                "was": describe(parsed_by[key]) if key in parsed_by else "沒讀出",
+                "was": describe(parsed_by[key]) if key in parsed_by else "未解析",
             }
         )
 

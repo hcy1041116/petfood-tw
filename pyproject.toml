@@ -5,8 +5,11 @@ description = "Taiwan pet food registry data: collect, check, suggest fixes, hum
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "bm25s>=0.3.17",
     "fastapi>=0.168.1",
+    "fastembed>=0.10.0",
     "httpx>=0.29.0",
+    "jieba>=0.42.1",
     "jinja2>=3.1.6",
     "langgraph>=1.3.3",
     "langgraph-checkpoint-postgres>=3.3.0",

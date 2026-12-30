@@ -80,7 +80,7 @@ NUTRIENT_LIST = "、".join(f"{k}={catalog.NUTRIENT_LABEL[k]}" for k in nutrition
 PARSE_SYSTEM = f"""你把飼主的一句話轉成寵物食品的查詢條件。只根據這句話，不要加使用者沒說的條件。
 
 - species：只說「狗、犬、汪」填 dog，「貓、喵」填 cat；沒說就 null。
-- item_types：乾糧、飼料、貓糧、狗糧=乾飼糧，罐頭／主食罐／餐包=罐頭，零食=零食，保健品／營養品=補助食品，潔牙=潔牙骨，生食／凍乾生肉=生鮮、冷凍，半乾=半溼性飼糧(水分含量20-35％)。沒說就空陣列。
+- item_types：乾糧、飼料、貓糧、狗糧=乾飼糧，罐頭／主食罐／餐包=罐頭，零食=零食，保健品／營養品=補助食品，潔牙=潔牙骨，生食=生鮮、冷凍，半乾=半溼性飼糧(水分含量20-35％)。沒說就空陣列。「凍乾」是做法不是種類（凍乾有零食、乾糧、生鮮），不填 item_types，改把「凍乾」放進 include_terms。
 - stage：幼貓幼犬=young，老貓老犬高齡=senior。
 - 原料群組（include_groups／exclude_groups）只能用：{GROUP_LIST}。「不要魚」「不要魚底」「對魚過敏」都是 exclude_groups 填 fish；「無穀」是 exclude_groups 填 grain；「雞肉口味」「鮭魚口味」這類「X口味」是 include_groups 填 X 所屬的群組（chicken、fish），不要把「口味」放進 include_terms。群組裡沒有的原料放 include_terms／exclude_terms，用原文的詞。品牌名放 include_terms。
 - nutrients：只有使用者說了數字才填，例如「磷低於 1%」填 phosphorus <= 1。營養素只能用：{NUTRIENT_LIST}。說「乾物比」basis 填 dry_matter。
@@ -129,13 +129,13 @@ def describe(c: Conditions) -> list[str]:
     if c.stage:
         out.append("階段：" + {"young": "幼齡", "senior": "高齡"}[c.stage])
     if c.include_groups:
-        out.append("原料要有：" + "、".join(ingredients.LABELS[g] for g in c.include_groups))
+        out.append("原料須含：" + "、".join(ingredients.LABELS[g] for g in c.include_groups))
     if c.exclude_groups:
         out.append("原料不含：" + "、".join(ingredients.LABELS[g] for g in c.exclude_groups))
     if c.include_terms:
-        out.append("品名或原料有：" + "、".join(c.include_terms))
+        out.append("品名或原料須含：" + "、".join(c.include_terms))
     if c.exclude_terms:
-        out.append("原料沒有：" + "、".join(c.exclude_terms))
+        out.append("原料不含：" + "、".join(c.exclude_terms))
     for n in c.nutrients:
         basis = "乾物比" if n.basis == "dry_matter" else "標示"
         out.append(f"{basis}{catalog.NUTRIENT_LABEL[n.nutrient]} {n.op} {n.value:g}")
@@ -144,7 +144,7 @@ def describe(c: Conditions) -> list[str]:
         way = "由低到高" if c.sort.direction == "asc" else "由高到低"
         out.append(f"依{basis}{catalog.NUTRIENT_LABEL[c.sort.nutrient]}{way}排序")
     if c.semantic:
-        out.append(f"其他需求（用相似度排序）：{c.semantic}")
+        out.append(f"其他需求（依相似度排序）：{c.semantic}")
     return out
 
 
@@ -242,9 +242,9 @@ def evidence(conn: psycopg.Connection, c: Conditions, row: dict) -> list[str]:
     out = []
     for g in c.include_groups:
         words = sorted(set(ingredients.matches(g, row["ingredients"])))
-        out.append(f"原料有{ingredients.LABELS[g]}：{'、'.join(words)}")
+        out.append(f"原料含{ingredients.LABELS[g]}（{'、'.join(words)}）")
     for g in c.exclude_groups:
-        out.append(f"原料沒有{ingredients.LABELS[g]}")
+        out.append(f"原料不含{ingredients.LABELS[g]}")
     keys = [n.nutrient for n in c.nutrients] + ([c.sort.nutrient] if c.sort else [])
     for key in dict.fromkeys(keys):
         hit = conn.execute(
@@ -319,7 +319,38 @@ def answer(question: str, rows: list[dict], usage: dict | None = None) -> Answer
 
 
 def _key(question: str) -> str:
-    return hashlib.sha256(normalize_question(question).encode()).hexdigest()
+    """The question under the parse prompt in use: a changed prompt is a new key, so no
+    condition read by an older prompt is served."""
+    text = f"{PARSE_SYSTEM}\n\n{normalize_question(question)}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def parse_cached(conn: psycopg.Connection, question: str, usage: dict | None = None) -> Conditions:
+    """The conditions the site would use for this question: from the cache when it has
+    been asked before, otherwise parsed once and cached (without an answer)."""
+    question = normalize_question(question)
+    key = _key(question)
+    row = conn.execute(
+        "SELECT conditions FROM search.nl_query WHERE question_key = %s", (key,)
+    ).fetchone()
+    if row:
+        return Conditions.model_validate(row[0])
+    u: dict = {}
+    c = parse(question, u)
+    conn.execute(
+        """
+        INSERT INTO search.nl_query (question_key, question, conditions, model,
+                                     prompt_tokens, completion_tokens)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (question_key) DO NOTHING
+        """,
+        (key, question, json.dumps(c.model_dump(), ensure_ascii=False), llm.model_name(),
+         u.get("prompt_tokens", 0), u.get("completion_tokens", 0)),
+    )  # fmt: skip
+    if usage is not None:
+        for k, v in u.items():
+            usage[k] = usage.get(k, 0) + v
+    return c
 
 
 def search(

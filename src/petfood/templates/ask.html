@@ -3,24 +3,24 @@
 {% block content %}
 <form class="search" method="get" action="/ask">
   <input type="search" name="q" value="{{ q }}" placeholder="例如：貓乾糧 不要魚底" aria-label="用一句話描述想找的商品">
-  <button type="submit">找</button>
+  <button type="submit">搜尋</button>
 </form>
-<p class="muted">例子：{% for e in examples %}<a href="/ask?q={{ e | urlencode }}">{{ e }}</a>{% if not loop.last %}・{% endif %}{% endfor %}</p>
-<p class="muted">AI 先把這句話轉成條件，條件由資料庫精確篩選；最後 AI 依篩出的商品寫一段說明，引用的原文都經過檢查。疾病、療效、價格本站不判斷。</p>
+<p class="muted">範例：{% for e in examples %}<a href="/ask?q={{ e | urlencode }}">{{ e }}</a>{% if not loop.last %}・{% endif %}{% endfor %}</p>
+<p class="muted">運作方式：AI 先將句子轉為篩選條件，由資料庫精確篩選商品，再由 AI 依篩選結果撰寫摘要；摘要引用的原文皆經程式逐字核對。本站不判斷疾病、療效與價格。</p>
 
 {% if error %}
-<div class="warn-box"><strong>沒辦法查詢：</strong>{{ error }}</div>
+<div class="warn-box"><strong>暫時無法查詢：</strong>{{ error }}</div>
 {% endif %}
 
 {% if result %}
-<h2>我理解的條件</h2>
+<h2>解讀出的條件</h2>
 {% if result.described %}
 <div class="conds">{% for d in result.described %}<span class="pill">{{ d }}</span>{% endfor %}</div>
 {% else %}
-<p>沒有讀出任何條件，下面列出全部商品。</p>
+<p>未解讀出任何條件，以下列出全部商品。</p>
 {% endif %}
 {% if result.conditions.semantic and not result.semantic_used %}
-<p class="muted">「{{ result.conditions.semantic }}」目前沒有用來排序（向量還沒建好）。</p>
+<p class="muted">「{{ result.conditions.semantic }}」目前未用於排序（商品向量尚未建立）。</p>
 {% endif %}
 {% for u in result.conditions.unsupported %}
 <div class="warn-box">{{ u }}</div>
@@ -28,7 +28,7 @@
 
 {% if result.answer %}
 <div class="answer">
-  <p><strong>AI 整理</strong>（只根據下面的商品和它們的申報原文）</p>
+  <p><strong>AI 摘要</strong> <span class="muted">僅依據下列商品及其申報原文撰寫</span></p>
   <p>{{ result.answer.summary }}</p>
   {% if result.answer.picks %}
   <ul>
@@ -39,13 +39,13 @@
   {% endif %}
 </div>
 {% elif result.answer_problems %}
-<div class="warn-box">AI 的說明沒通過檢查，所以不顯示（{{ result.answer_problems | join("；") }}）。下面的結果是資料庫依條件篩的，不受影響。</div>
+<div class="warn-box">AI 摘要未通過原文核對，因此不予顯示（{{ result.answer_problems | join("；") }}）。下列商品由資料庫依條件篩選，不受影響。</div>
 {% endif %}
 
-<p><strong>{{ "{:,}".format(result.total) }}</strong> 筆符合{% if result.total > result.rows | length %}，列出前 {{ result.rows | length }} 筆{% endif %}</p>
+<p>共 <strong>{{ "{:,}".format(result.total) }}</strong> 筆符合{% if result.total > result.rows | length %}｜顯示前 {{ result.rows | length }} 筆{% endif %}</p>
 {% if result.rows %}
 <table>
-  <thead><tr><th>品名</th><th>種類</th><th>適用寵物</th><th>為什麼符合</th></tr></thead>
+  <thead><tr><th>品名</th><th>種類</th><th>適用寵物</th><th>符合依據</th></tr></thead>
   <tbody>
   {% for r in result.rows %}
   <tr>
@@ -59,7 +59,7 @@
   </tbody>
 </table>
 {% else %}
-<p>沒有符合的商品。可以減少條件再試一次。</p>
+<p>查無符合的商品，請減少條件後再試。</p>
 {% endif %}
 {% endif %}
 {% endblock %}

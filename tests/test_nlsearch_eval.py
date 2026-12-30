@@ -14,7 +14,7 @@ from tests.test_rules import setup
 def test_the_gold_file_loads_and_every_expected_answer_is_a_valid_condition():
     gold = nlsearch_eval.load_gold()
 
-    assert len(gold) == 30
+    assert len(gold) == 40  # 30 from slice 9, 10 fuzzy-heavy ones for slice 10
     for g in gold:
         e = {k: v for k, v in g["expected"].items() if not k.startswith("has_")}
         Conditions.model_validate(e)  # raises on a typo such as "fishh"
@@ -74,6 +74,35 @@ def test_violations_catch_a_wrong_result(conn, tmp_path):
     row = dict(zip(("food_id", "name", "item_type", "suitable_for", "ingredients"), f1))
 
     assert nlsearch_eval.violations(conn, c, row) == ["exclude:fish", "nutrient:phosphorus"]
+
+
+def _row(conn, food_id):
+    r = conn.execute(
+        "SELECT food_id, name, item_type, suitable_for, ingredients FROM core.product_public"
+        " WHERE food_id = %s",
+        (food_id,),
+    ).fetchone()
+    return dict(zip(("food_id", "name", "item_type", "suitable_for", "ingredients"), r))
+
+
+def test_violations_check_the_life_stage_in_name_or_suitable_for(conn, tmp_path):
+    setup(conn, tmp_path, PRODUCTS)
+    young = Conditions(species="cat", stage="young")
+
+    assert nlsearch_eval.violations(conn, young, _row(conn, "F3")) == []  # 幼貓
+    assert nlsearch_eval.violations(conn, young, _row(conn, "F2")) == ["stage"]  # 成貓
+
+
+def test_violations_check_required_terms_in_name_or_ingredients(conn, tmp_path):
+    setup(conn, tmp_path, PRODUCTS)
+    c = Conditions(include_terms=["魚腥草"])
+
+    assert nlsearch_eval.violations(conn, c, _row(conn, "F2")) == []
+    assert nlsearch_eval.violations(conn, c, _row(conn, "F1")) == ["include_term:魚腥草"]
+    # the name counts too, as in the search's SQL
+    assert (
+        nlsearch_eval.violations(conn, Conditions(include_terms=["幼貓"]), _row(conn, "F3")) == []
+    )
 
 
 def test_run_with_a_fake_model(conn, tmp_path, monkeypatch):

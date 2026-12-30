@@ -22,6 +22,7 @@ from petfood import (
     profile,
     registry_detail,
     registry_list,
+    retrieval_eval,
     review,
     review_flow,
     rules,
@@ -324,6 +325,91 @@ def eval_search_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def eval_retrieval_run_cmd(args: argparse.Namespace) -> int:
+    systems = args.systems or list(retrieval_eval.SYSTEMS)
+    unknown = sorted(set(systems) - set(retrieval_eval.SYSTEMS))
+    if unknown:
+        print(f"error: unknown systems {unknown}; choose from {list(retrieval_eval.SYSTEMS)}",
+              file=sys.stderr)  # fmt: skip
+        return 2
+    root = Path(args.root)
+    with db.connect() as conn:
+        db.migrate(conn)
+        embed = embeddings.embedder_or_none(conn)
+        if embed is None and {"A", "C", "D", "E"} & set(systems):
+            print("error: no product vectors yet; run `petfood embed --all` first", file=sys.stderr)
+            return 2
+        corpus = retrieval_eval.load_corpus(conn)
+        print(f"corpus: {len(corpus.ids):,} products", flush=True)
+        indexes = {}
+        if {"B", "B2", "C"} & set(systems):
+            indexes = retrieval_eval.build_indexes(
+                corpus, root, on_step=lambda s: print(f"  {s}", flush=True)
+            )
+
+        def show(question: str, results: dict) -> None:
+            top = "  ".join(
+                f"{s}:{','.join(f for f, _ in r.ranking[:3])}" for s, r in results.items()
+            )
+            print(f"{question}\n    {top}", flush=True)
+
+        usage = retrieval_eval.run(conn, systems, corpus, indexes, embed, limit=args.limit,
+                                   on_question=show)  # fmt: skip
+        pairs = len(retrieval_eval.pool(conn))
+    print(f"pool: {pairs:,} (question, product) pairs")
+    print(f"tokens: {_tokens(usage)}")
+    return 0
+
+
+def eval_retrieval_judge_cmd(args: argparse.Namespace) -> int:
+    if (args.limit is None) == (not args.all):
+        print("error: give --limit N (start with 5) or --all", file=sys.stderr)
+        return 2
+    with db.connect() as conn:
+        db.migrate(conn)
+        zero = retrieval_eval.label_by_rules(conn)
+        todo = retrieval_eval.to_judge(conn, args.judge)
+        print(f"rule: {zero:,} pairs break a hard condition (grade 0); "
+              f"{args.judge} to judge: {len(todo):,}", flush=True)  # fmt: skip
+
+        def show(q: str, f: str, j) -> None:
+            print(f"  {j.grade}  {f}  {q}  — {j.reason}", flush=True)
+
+        usage = retrieval_eval.judge(
+            conn, None if args.all else args.limit, args.judge, workers=args.workers, on_pair=show
+        )
+        left = len(retrieval_eval.to_judge(conn, args.judge))
+    calls = usage.get("calls", 0)
+    per = (
+        (usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)) / calls if calls else 0
+    )
+    price = (
+        f"; US${usage['list_price_usd']:.3f} at API list price (the subscription is not billed per call)"
+        if "list_price_usd" in usage
+        else ""
+    )
+    print(f"tokens: {_tokens(usage)}; {per:,.0f} per pair{price}; {left:,} pairs left")
+    return 0
+
+
+def eval_retrieval_sample_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        db.migrate(conn)
+        added = retrieval_eval.sample_human(conn, args.per_question)
+        done, total = retrieval_eval.task_progress(conn)
+    print(f"added {added} pairs; {done}/{total} labeled. Label them at /label "
+          "(`uv run petfood serve`).")  # fmt: skip
+    return 0
+
+
+def eval_retrieval_report_cmd(args: argparse.Namespace) -> int:
+    with db.connect() as conn:
+        text = retrieval_eval.render(retrieval_eval.report(conn))
+    print(text)
+    print(f"\nreport: {retrieval_eval.save_report(text, Path(args.root))}")
+    return 0
+
+
 def embed_cmd(args: argparse.Namespace) -> int:
     if (args.limit is None) == (not args.all):
         print("error: give --limit N (start with 5) or --all", file=sys.stderr)
@@ -479,6 +565,32 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, required=True, help="how many questions; start with 5")
     p.add_argument("--root", default="data")
     p.set_defaults(func=eval_search_cmd)
+
+    p = sub.add_parser("eval-retrieval-run", help="run the retrieval systems on the gold questions")
+    p.add_argument("--systems", nargs="+", help=f"default all: {' '.join(retrieval_eval.SYSTEMS)}")
+    p.add_argument("--limit", type=int, help="first N questions only")
+    p.add_argument("--root", default="data", help="data folder for the keyword indexes")
+    p.set_defaults(func=eval_retrieval_run_cmd)
+
+    p = sub.add_parser("eval-retrieval-judge", help="grade pooled pairs: rules, then the LLM")
+    p.add_argument("--limit", type=int, help="how many LLM judgments; start with 5")
+    p.add_argument("--all", action="store_true")
+    p.add_argument(
+        "--judge",
+        choices=retrieval_eval.LLM_JUDGES,
+        default=retrieval_eval.SCORING_JUDGE,
+        help="llm:claude runs `claude -p` (Claude Code); llm:openai uses the OpenAI API",
+    )
+    p.add_argument("--workers", type=int, default=1, help="calls at a time")
+    p.set_defaults(func=eval_retrieval_judge_cmd)
+
+    p = sub.add_parser("eval-retrieval-sample", help="pick the pairs to label by hand on /label")
+    p.add_argument("--per-question", type=int, default=retrieval_eval.HUMAN_PER_QUESTION)
+    p.set_defaults(func=eval_retrieval_sample_cmd)
+
+    p = sub.add_parser("eval-retrieval-report", help="scores, significance and agreement")
+    p.add_argument("--root", default="data")
+    p.set_defaults(func=eval_retrieval_report_cmd)
 
     p = sub.add_parser(
         "embed", help="embed products for the fuzzy part of a question (costs money)"
