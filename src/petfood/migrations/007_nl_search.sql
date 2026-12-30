@@ -5,7 +5,7 @@
 CREATE SCHEMA search;
 
 CREATE TABLE search.nl_query (
-    question_key      text PRIMARY KEY,          -- sha256 of the normalised question
+    question_key      text PRIMARY KEY,          -- sha256 of the parse prompt and the question
     question          text        NOT NULL,
     conditions        jsonb       NOT NULL,      -- nlsearch.Conditions
     answer            jsonb,                     -- nlsearch.Answer, NULL when none was asked for
