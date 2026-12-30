@@ -168,9 +168,7 @@ _ASH = [
 
 
 # 水份 also with spaces inside (水  份, 水　份): 561 product versions on 2026-12-31
-_PLAIN = [
-    (re.compile(old), new) for old, new in ((r"水[ \t]*份", "水分"), ("≧", "≥"), ("≦", "≤"))
-]
+_PLAIN = [(re.compile(old), new) for old, new in ((r"水[ \t]*份", "水分"), ("≧", "≥"), ("≦", "≤"))]
 
 
 def _normalize_mapped(text: str) -> tuple[str, list[tuple[int, int]]]:
