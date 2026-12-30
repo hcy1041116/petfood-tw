@@ -80,7 +80,8 @@ def create_app(conninfo: str | None = None, embedder=None) -> FastAPI:
             task = retrieval_eval.next_task(conn)
             done, total = retrieval_eval.task_progress(conn)
         return page(request, "label.html", task=task, done=done, total=total,
-                    ingredient_chars=400, nutrition_chars=300)  # fmt: skip
+                    ingredient_chars=retrieval_eval.INGREDIENT_CHARS,
+                    nutrition_chars=retrieval_eval.NUTRITION_CHARS)  # fmt: skip
 
     @app.post("/label")
     def label_save(body: HumanGrade):

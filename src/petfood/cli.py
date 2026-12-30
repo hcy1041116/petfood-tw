@@ -326,6 +326,9 @@ def eval_search_cmd(args: argparse.Namespace) -> int:
 
 
 def eval_retrieval_run_cmd(args: argparse.Namespace) -> int:
+    if (args.limit is None) == (not args.all):
+        print("error: give --limit N (start with 5) or --all", file=sys.stderr)
+        return 2
     systems = args.systems or list(retrieval_eval.SYSTEMS)
     unknown = sorted(set(systems) - set(retrieval_eval.SYSTEMS))
     if unknown:
@@ -568,7 +571,8 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("eval-retrieval-run", help="run the retrieval systems on the gold questions")
     p.add_argument("--systems", nargs="+", help=f"default all: {' '.join(retrieval_eval.SYSTEMS)}")
-    p.add_argument("--limit", type=int, help="first N questions only")
+    p.add_argument("--limit", type=int, help="first N questions only; start with 5")
+    p.add_argument("--all", action="store_true", help="every gold question (calls paid APIs)")
     p.add_argument("--root", default="data", help="data folder for the keyword indexes")
     p.set_defaults(func=eval_retrieval_run_cmd)
 

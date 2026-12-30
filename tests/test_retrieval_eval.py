@@ -131,6 +131,25 @@ def test_the_run_total_counts_each_api_call_once(db):
     assert usage == {"prompt_tokens": 300, "embed_tokens": question_chars + 2 * 2}
 
 
+def test_conditions_latency_includes_the_parse_and_a_cached_parse_is_flagged(db):
+    import time
+
+    def slow_cached_parse(conn, question, usage):
+        time.sleep(0.05)  # no tokens: as when the parse comes from the cache
+        return PARSED[question]
+
+    corpus = re_.load_corpus(db)
+    indexes = {"B": lexical.Bm25Index.build(corpus.ids, corpus.texts, lexical.bigram_tokens)}
+    re_.run(db, ["D0", "D", "E"], corpus, indexes, embed_one, parse=slow_cached_parse,
+            rerank=reverse_rerank)  # fmt: skip
+    seconds = db.execute("SELECT min(seconds) FROM search.eval_run").fetchone()[0]
+    assert seconds >= 0.05
+
+    r = re_.report(db, n_perm=50, n_boot=20)
+    assert r["cached_parse"] == 3
+    assert "有 3 題的問句解析是從快取讀出的" in re_.render(r)
+
+
 def test_conditions_systems_keep_only_products_that_meet_them(db):
     run_all(db)
     # F1 has fish oil, F4 is a can, F5 is for dogs
@@ -234,6 +253,32 @@ def test_a_grade_from_an_older_prompt_is_asked_again(db):
     assert len(re_.to_judge(db)) > 0
 
 
+def test_scores_use_only_the_current_prompts_grades(db):
+    run_all(db)
+    re_.label_by_rules(db)
+    judge_all(db)
+    q, f = re_.to_judge(db, "llm:openai")[0]  # a pair the LLM graded, not the rule
+    assert re_.qrels(db)[q][f] == 2
+    db.execute(
+        "UPDATE search.relevance_label SET prompt_version = 'v0'"
+        " WHERE judge = %s AND question = %s AND food_id = %s",
+        (re_.SCORING_JUDGE, q, f),
+    )
+    assert f not in re_.qrels(db).get(q, {})  # unjudged until regraded, not mixed in
+
+
+@pytest.mark.parametrize(
+    "argv", [["eval-retrieval-run"], ["eval-retrieval-run", "--limit", "5", "--all"]]
+)
+def test_the_paid_run_asks_for_a_limit_or_all_first(argv, capsys, monkeypatch):
+    from petfood import cli
+
+    monkeypatch.setattr(cli.db, "connect", lambda *a, **k: pytest.fail("ran without a limit"))
+
+    assert cli.main(argv) == 2
+    assert "--limit N (start with 5) or --all" in capsys.readouterr().err
+
+
 def test_a_failed_call_stops_the_run_and_keeps_what_was_graded(db):
     run_all(db)
     re_.label_by_rules(db)
@@ -285,6 +330,40 @@ def test_human_sample_is_fixed_stratified_and_made_once(db):
         mine = [t for t in tasks if t[0] == q]
         assert len({f for _, f, _ in mine}) == len(mine) <= 4
         assert {"text-top10", "conditions-top10"} <= {s for _, _, s in mine}
+
+
+def test_the_label_page_gets_the_judges_median_for_a_sort_question(db):
+    run_all(db)
+    re_.sample_human(db)
+    seen = set()
+    while (t := re_.next_task(db)) is not None:
+        seen.add(t["question"])
+        expected = (
+            re_.sort_reference(db, GOLD[2]["expected"])
+            if t["question"] == GOLD[2]["question"]
+            else None
+        )
+        assert t["reference"] == expected
+        re_.save_human(db, t["question"], t["product"]["food_id"], 1)
+    assert GOLD[2]["question"] in seen
+
+
+def test_a_delisted_product_is_skipped_and_not_counted(db):
+    run_all(db)
+    re_.sample_human(db)
+    done, total = re_.task_progress(db)
+    first = re_.next_task(db)
+    # taken off the market: no current version any more
+    db.execute(
+        "UPDATE core.product_version SET is_current = false, valid_to = valid_from + 1 WHERE food_id = %s",
+        (first["product"]["food_id"],),
+    )
+    after = re_.next_task(db)
+    assert after["product"] is not None and after["ord"] > first["ord"]
+    tasks_for_it = db.execute(
+        "SELECT count(*) FROM search.human_task WHERE food_id = %s", (first["product"]["food_id"],)
+    ).fetchone()[0]
+    assert re_.task_progress(db) == (done, total - tasks_for_it)
 
 
 def test_the_label_flow_saves_human_grades_and_can_undo(db):

@@ -79,6 +79,9 @@ JUDGE_PROMPT_VERSION = "v2"  # v2: what the ingredient list leaves out is not in
 SCORING_JUDGE = "llm:claude"
 LLM_JUDGES = ("llm:claude", "llm:openai")
 HUMAN_PER_QUESTION = 4
+# how much of a long field the judge sees; the /label page shows a person the same
+INGREDIENT_CHARS = 400
+NUTRITION_CHARS = 300
 
 
 def questions() -> list[dict]:
@@ -266,19 +269,25 @@ def run_question(
             "conditions": c.model_dump(exclude_defaults=True),
             "parse_seconds": round(parse_seconds, 3),
             "parse_tokens": parse_usage,
+            # a cached parse makes no LLM call: its time and tokens are not a live query's
+            "parse_cached": not parse_usage,
         }
         if "D0" in need:
             t = time.perf_counter()
             ranking, total = _sql_ranking(conn, c, None, DEPTH)
             out["D0"] = Step(
-                ranking, time.perf_counter() - t, parse_usage, {**detail, "total": total}
+                ranking,
+                parse_seconds + time.perf_counter() - t,
+                parse_usage,
+                {**detail, "total": total},
             )
         if "D" in need:
             t, u = time.perf_counter(), dict(parse_usage)
             vector = embed(c.semantic, u) if c.semantic else None
             add({k: v - parse_usage.get(k, 0) for k, v in u.items()})
             ranking, total = _sql_ranking(conn, c, vector, max(DEPTH, RERANK_CANDIDATES))
-            out["D"] = Step(ranking, time.perf_counter() - t, u, {**detail, "total": total})
+            seconds = parse_seconds + time.perf_counter() - t
+            out["D"] = Step(ranking, seconds, u, {**detail, "total": total})
         if "E" in need:
             d = out["D"]
             if c.semantic and not c.sort and d.ranking:
@@ -427,8 +436,8 @@ def judge_prompt(question: str, row: dict, reference: str | None) -> str:
         f"品名：{row['name'] or ''}",
         f"種類：{row['item_type'] or ''}",
         f"適用：{row['suitable_for'] or ''}",
-        f"原料：{(row['ingredients'] or '')[:400]}",
-        f"營養成分：{(row['nutrition_text'] or '')[:300]}",
+        f"原料：{(row['ingredients'] or '')[:INGREDIENT_CHARS]}",
+        f"營養成分：{(row['nutrition_text'] or '')[:NUTRITION_CHARS]}",
     ]
     return "\n".join(lines)
 
@@ -607,11 +616,14 @@ def sample_human(
 
 
 def next_task(conn: psycopg.Connection) -> dict | None:
-    """The first sampled pair not yet graded by hand, with the product to show."""
+    """The first sampled pair not yet graded by hand, with the product to show and,
+    for a 「低X」/「高X」 question, the same median the LLM judge is given. A product
+    taken off the market since the sample is skipped: there is nothing to show."""
     row = conn.execute(
         """
         SELECT t.ord, t.question, t.food_id
           FROM search.human_task t
+          JOIN core.product_public p USING (food_id)
           LEFT JOIN search.relevance_label l
                  ON l.question = t.question AND l.food_id = t.food_id AND l.judge = 'human'
          WHERE l.food_id IS NULL
@@ -620,13 +632,20 @@ def next_task(conn: psycopg.Connection) -> dict | None:
     ).fetchone()
     if row is None:
         return None
-    return {"ord": row[0], "question": row[1], "product": _product(conn, row[2])}
+    gold = {g["question"]: g["expected"] for g in questions()}
+    return {
+        "ord": row[0],
+        "question": row[1],
+        "product": _product(conn, row[2]),
+        "reference": sort_reference(conn, gold[row[1]]) if row[1] in gold else None,
+    }
 
 
 def task_progress(conn: psycopg.Connection) -> tuple[int, int]:
     return conn.execute(
         """
         SELECT count(l.food_id), count(*) FROM search.human_task t
+          JOIN core.product_public p USING (food_id)
           LEFT JOIN search.relevance_label l
                  ON l.question = t.question AND l.food_id = t.food_id AND l.judge = 'human'
         """
@@ -681,11 +700,15 @@ def labels(conn: psycopg.Connection) -> dict[str, dict[str, dict[str, int]]]:
 def qrels(conn: psycopg.Connection) -> dict[str, dict[str, int]]:
     """The grades scores use: the rule's 0 where a hard condition is broken, otherwise
     the LLM's grade. Pairs with neither stay unjudged (and show in Judged@10)."""
-    lab = labels(conn)
     out: dict[str, dict[str, int]] = defaultdict(dict)
-    for q, grades in lab[SCORING_JUDGE].items():
-        out[q].update(grades)
-    for q, grades in lab["rule"].items():
+    # only the current prompt's grades: a partial rerun must not mix two prompts
+    for q, f, g in conn.execute(
+        "SELECT question, food_id, grade FROM search.relevance_label"
+        " WHERE judge = %s AND prompt_version = %s",
+        (SCORING_JUDGE, JUDGE_PROMPT_VERSION),
+    ).fetchall():
+        out[q][f] = g
+    for q, grades in labels(conn)["rule"].items():
         out[q].update(grades)
     return out
 
@@ -755,6 +778,10 @@ def report(conn: psycopg.Connection, n_perm: int = 100_000, n_boot: int = 2000) 
         }
 
     runs = conn.execute("SELECT system, seconds, tokens FROM search.eval_run").fetchall()
+    cached_parse = conn.execute(
+        "SELECT count(*) FROM search.eval_run WHERE system = 'D'"
+        " AND (detail ->> 'parse_cached')::boolean"
+    ).fetchone()[0]
     latency: dict = defaultdict(list)
     tokens: dict = defaultdict(lambda: defaultdict(int))
     for s, sec, tok in runs:
@@ -786,6 +813,7 @@ def report(conn: psycopg.Connection, n_perm: int = 100_000, n_boot: int = 2000) 
     return {
         "table": table,
         "speed": speed,
+        "cached_parse": cached_parse,
         "tests": tests,
         "agreement": agreement(lab, grades, n_boot),
         "pool": {
@@ -884,6 +912,12 @@ def render(r: dict) -> str:
     for s, v in r["speed"].items():
         tok = "、".join(f"{k} {n:,.0f}" for k, n in v["tokens_per_query"].items() if n) or "0"
         lines.append(f"| {s} | {v['p50']:.3f} | {v['p95']:.3f} | {tok} |")
+    if r["cached_parse"]:
+        note = (
+            f"D0、D、E 有 {r['cached_parse']} 題的問句解析是從快取讀出的："
+            "這些題目的延遲和 token 不含呼叫 LLM 解析的部分，比實際查詢低。"
+        )
+        lines += ["", note]
     lines += ["", "## 兩兩比較（nDCG@10，以題目配對的排列檢定，Holm 校正）", "",
               "| 比較 | 差 | p | Holm 校正後 |", "|---|---|---|---|"]  # fmt: skip
     for name, t in r["tests"].items():

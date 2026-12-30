@@ -11,7 +11,8 @@
 <button type="button" onclick="undo()">返回上一筆</button>
 {% else %}
 <section class="layer"><h2>查詢句</h2>
-  <div class="body" style="font-size:1.3rem"><strong>{{ task.question }}</strong></div>
+  <div class="body"><p style="font-size:1.3rem; margin:0"><strong>{{ task.question }}</strong></p>
+  {% if task.reference %}<p class="muted">參考：{{ task.reference }}</p>{% endif %}</div>
 </section>
 
 <section class="layer raw"><h2>商品的申報原文 <span class="badge">原料顯示前 {{ ingredient_chars }} 字、營養成分顯示前 {{ nutrition_chars }} 字，與 AI 評分員所見相同</span></h2>
@@ -41,7 +42,7 @@
     <li><strong>1 部分符合</strong>：明確要求（寵物、種類、年齡、須含或不含的原料、數值）皆符合，但模糊需求（挑嘴、軟一點、小顆粒、適口性等）僅部分符合，或無法從原文判斷。</li>
     <li><strong>0 不符合</strong>：違反任一明確要求（例如查詢貓糧卻僅適用犬、查詢乾糧卻是零食、要求不含魚卻含魚或魚油），或與查詢無關。</li>
     <li>原料清單未列出的成分，視為不含。</li>
-    <li>「低磷」「高蛋白」等需求：有標示且數值明顯偏低（或偏高）才給 2；未標示給 0。</li>
+    <li>「低磷」「高蛋白」等需求：對照題目下方的中位數，標示值明顯優於中位數給 2，接近中位數給 1，未標示或比中位數差給 0。</li>
   </ul>
 </div></section>
 
