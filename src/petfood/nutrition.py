@@ -22,7 +22,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PARSER_VERSION = "8"
+PARSER_VERSION = "9"
 
 # canonical key -> names as filers write them (longer names are tried first)
 NUTRIENTS = {
@@ -167,7 +167,10 @@ _ASH = [
 ]
 
 
-_PLAIN = [(re.compile(old), new) for old, new in (("水份", "水分"), ("≧", "≥"), ("≦", "≤"))]
+# 水份 also with spaces inside (水  份, 水　份): 561 product versions on 2026-12-31
+_PLAIN = [
+    (re.compile(old), new) for old, new in ((r"水[ \t]*份", "水分"), ("≧", "≥"), ("≦", "≤"))
+]
 
 
 def _normalize_mapped(text: str) -> tuple[str, list[tuple[int, int]]]:

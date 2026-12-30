@@ -254,6 +254,12 @@ def test_spaces_inside_a_nutrient_name_are_ignored():
     )
 
 
+@pytest.mark.parametrize("text", ["水 份10%以下", "水\u3000份 10%以下", "水\t份:10%以下"])
+def test_moisture_written_as_份_with_a_space_inside(text):
+    # 561 product versions wrote it this way on 2026-12-31
+    assert by_key(text)["moisture"][0] == 10
+
+
 def test_gray_in_a_colour_or_a_name_is_not_ash():
     # 灰 alone only counts when a number follows
     assert "ash" not in by_key("灰色顆粒約 2 公分，粗蛋白30%以上")
