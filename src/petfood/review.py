@@ -2,8 +2,8 @@
 
 Decisions live in PostgreSQL: the model's suggestion (ai_output) and the version a
 person approved (final_output) are both kept, a rejection needs a reason, an edit that
-ends up equal to the suggestion counts as approved (so the edit rate is not inflated), and every decision
-is saved the moment it is made. The person decides; nothing here decides for them.
+ends up equal to the suggestion counts as approved (so the edit rate is not inflated),
+and every decision is saved the moment it is made. The person decides; nothing here decides for them.
 """
 
 from __future__ import annotations

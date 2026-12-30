@@ -13,7 +13,8 @@ grain are 麥蘆卡 honey (455), 奈米 (119), 奧米加 (182), 玉米黃素 (22
 「不含麩質」, 麥門冬 (a herb), 麥飯石 (a stone), 米蕈, 米豆, 米諾魚 (a fish), 丹麥 (Denmark),
 洋車前子穀 (husk, 殼 written 穀) and 穀聚醣 (殼聚醣, chitosan). Barley and wheat grass
 (the leaves), 玉米糖膠 (xanthan gum) and 玉米鬚 (corn silk) are not grain either: products
-named 無穀 list them, as they do 藜麥. Items in fewer than 5 products were not reviewed. 高梁 is 高粱 misspelt. 藜麥 (and 黎麥, its misspelling) and 蕎麥 are left out on
+named 無穀 list them, as they do 藜麥. Items in fewer than 5 products were not reviewed.
+高梁 is 高粱 misspelt. 藜麥 (and 黎麥, its misspelling) and 蕎麥 are left out on
 purpose: 175 products named 無穀 list 藜麥.
 
 Excluding a group is meant to be strict (an allergy, or "不要魚底"): fish oil,
